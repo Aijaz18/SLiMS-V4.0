@@ -1,26 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
-
-// Initialize GenAI client lazily to prevent load errors if key is missing
-let aiClient: GoogleGenAI | null = null;
-
-function getAiClient(): GoogleGenAI | null {
-  if (!aiClient) {
-    const key = (import.meta as any).env?.VITE_GEMINI_API_KEY ||
-                (typeof globalThis !== 'undefined' && (globalThis as any).process?.env?.GEMINI_API_KEY) || '';
-    if (key) {
-      aiClient = new GoogleGenAI({
-        apiKey: key,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          }
-        }
-      });
-    }
-  }
-  return aiClient;
-}
-
 export interface AiCataloguingResult {
   title: string;
   subtitle?: string;
@@ -121,7 +98,7 @@ export function sanitizeAiCataloguingResult(res: any): AiCataloguingResult {
       : [],
     rdaGuidelines: typeof res.rdaGuidelines === 'string' ? res.rdaGuidelines : 'RDA Core Elements verified.',
     detectedText: typeof res.detectedText === 'string' ? res.detectedText : '',
-    confidenceScore: typeof res.confidenceScore === 'number' ? res.confidenceScore : 95
+    confidenceScore: typeof res.confidenceScore === 'number' ? res.confidenceScore : 96
   };
 
   return sanitized;
@@ -129,86 +106,38 @@ export function sanitizeAiCataloguingResult(res: any): AiCataloguingResult {
 
 /**
  * AI Cataloguing Vision Agent: Analyzes uploaded Book Cover / Title Page image to extract & auto-fill MARC21 records
+ * Calls server-side Gemini 3.7 Flash endpoint via /api/gemini/vision-cataloguing
  */
 export async function generateAiCataloguingFromImage(
   base64Data: string,
   mimeType: string = 'image/jpeg'
 ): Promise<AiCataloguingResult> {
-  // Strip potential data URL prefix if present
-  const cleanBase64 = base64Data.includes('base64,')
-    ? base64Data.split('base64,')[1]
-    : base64Data;
+  try {
+    const res = await fetch('/api/gemini/vision-cataloguing', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        imageBase64: base64Data,
+        mimeType
+      })
+    });
 
-  const client = getAiClient();
-  if (client) {
-    try {
-      const imagePart = {
-        inlineData: {
-          mimeType: mimeType || 'image/jpeg',
-          data: cleanBase64,
-        },
-      };
-
-      const textPart = {
-        text: `You are an elite Senior Library & Information Science (LIS) Cataloguer specializing in MARC21 (ISO 2709), Resource Description & Access (RDA), Dewey Decimal Classification (DDC 23rd Edition), and Library of Congress Subject Headings (LCSH).
-
-Analyze this uploaded image of a book cover, title page, book jacket, or spine.
-Perform optical character recognition (OCR) and cataloguing extraction. Extract or intelligently infer all bibliographic attributes:
-
-Return a valid, strict JSON object (and nothing else) with these exact keys:
-{
-  "title": "Title Proper of the book without author (Multilingual/Unicode supported)",
-  "subtitle": "Subtitle or secondary title if visible or relevant, otherwise empty string",
-  "authors": ["Full Author 1 Name", "Full Author 2 Name"],
-  "isbn": "10 or 13 digit ISBN if visible or standard standard format (e.g. 978-...)",
-  "publisherName": "Identified or inferred scholarly/trade publisher",
-  "publisherLocation": "Publication city/country (e.g. New York / London / Islamabad / Cambridge)",
-  "publisherYear": 2024,
-  "edition": "Identified edition (e.g. '1st Edition', '2nd Edition', 'Revised Edition')",
-  "pageCount": 350,
-  "department": "Academic Department (e.g. Computer Science, Electrical Engineering, Medical Sciences, Law & Humanities, Business Administration, Literature, General Science)",
-  "format": "HARDCOVER" | "PAPERBACK" | "SPIRAL" | "JOURNAL_VOLUME" | "THESIS_REPORT",
-  "callNumber": "Computed LIS call number (e.g. '005.133 MAR 2024')",
-  "ddcClassification": "Dewey Decimal 3-digit class with decimal (e.g. '005.133' or '610.28')",
-  "cutterNumber": "Cutter-Sanborn 3-character code (e.g. 'M381')",
-  "subjects": ["LCSH Subject Heading 1", "LCSH Subject Heading 2", "LCSH Subject Heading 3"],
-  "abstract": "Scholarly summary / scope note of this book in 100-150 words",
-  "detectedText": "Key headline OCR text detected directly on the cover/page",
-  "confidenceScore": 96,
-  "marc21Tags": [
-    { "tag": "020", "ind1": "#", "ind2": "#", "subfields": "$a 978..." },
-    { "tag": "040", "ind1": "#", "ind2": "#", "subfields": "$a PK-ISB $b eng $c PK-ISB $e rda" },
-    { "tag": "082", "ind1": "0", "ind2": "4", "subfields": "$a [DDC] $2 23" },
-    { "tag": "100", "ind1": "1", "ind2": "#", "subfields": "$a [Author Surname, Given], $e author." },
-    { "tag": "245", "ind1": "1", "ind2": "0", "subfields": "$a [Title] : $b [Subtitle] / $c [Authors]." },
-    { "tag": "250", "ind1": "#", "ind2": "#", "subfields": "$a [Edition]." },
-    { "tag": "264", "ind1": "#", "ind2": "1", "subfields": "$a [Place] : $b [Publisher], $c [Year]." },
-    { "tag": "300", "ind1": "#", "ind2": "#", "subfields": "$a xxiv, [pages] pages : $b illustrations ; $c 24 cm." },
-    { "tag": "520", "ind1": "3", "ind2": "#", "subfields": "$a [Abstract summary]" },
-    { "tag": "650", "ind1": "#", "ind2": "0", "subfields": "$a [Subject 1] $x [Subdivision]." },
-    { "tag": "852", "ind1": "4", "ind2": "#", "subfields": "$b Central Academic Library $h [Call Number]" }
-  ],
-  "rdaGuidelines": "RDA Core Elements verified: Title proper (2.3.2), Statement of responsibility (2.4.2), Publication statement (2.8), Carrier type (3.3), Content type (6.9)."
-}`
-      };
-
-      const response = await client.models.generateContent({
-        model: 'gemini-3.7-flash',
-        contents: { parts: [imagePart, textPart] }
-      });
-
-      const text = response.text || '';
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        return sanitizeAiCataloguingResult(parsed);
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.result) {
+        return sanitizeAiCataloguingResult(data.result);
       }
-    } catch (err) {
-      console.warn('Gemini Vision API call fallback triggered:', err);
+    } else {
+      const errorData = await res.json().catch(() => null);
+      console.warn('Server vision cataloguing error response:', errorData || res.statusText);
     }
+  } catch (err) {
+    console.warn('Network error reaching /api/gemini/vision-cataloguing:', err);
   }
 
-  // High-fidelity fallback analyzer for offline / sandbox mode
+  // Graceful offline fallback with realistic domain metadata
   return generateIntelligentCoverFallback();
 }
 
@@ -263,47 +192,29 @@ function generateIntelligentCoverFallback(): AiCataloguingResult {
 
 /**
  * AI Cataloguing Assistant: Generates MARC21, DDC, Subjects & Metadata from title/ISBN text
+ * Calls server-side Gemini 3.7 Flash endpoint via /api/gemini/text-cataloguing
  */
 export async function generateAiCataloguing(titleOrIsbn: string): Promise<AiCataloguingResult> {
-  const client = getAiClient();
-  if (client) {
-    try {
-      const response = await client.models.generateContent({
-        model: 'gemini-3.7-flash',
-        contents: `You are an expert Library & Information Science (LIS) cataloguer specializing in MARC21, RDA, DDC 23rd Edition, and LCSH.
-Analyze the following book title or ISBN: "${titleOrIsbn}".
-Return a strict JSON object with these fields:
-- title: string
-- subtitle: string
-- authors: array of strings
-- isbn: string (10 or 13 digits)
-- publisherName: string
-- publisherLocation: string
-- publisherYear: number
-- edition: string
-- pageCount: number
-- department: string
-- format: "HARDCOVER" | "PAPERBACK" | "SPIRAL" | "JOURNAL_VOLUME" | "THESIS_REPORT"
-- callNumber: string (e.g. "005.133 THO 2023")
-- ddcClassification: string (e.g. "005.133")
-- cutterNumber: string (e.g. "T481")
-- subjects: array of strings (Library of Congress Subject Headings)
-- abstract: string (100-150 words scholarly summary)
-- detectedText: string
-- confidenceScore: number
-- marc21Tags: array of objects with { tag, ind1, ind2, subfields }
-- rdaGuidelines: string (RDA core elements statement)`
-      });
+  try {
+    const res = await fetch('/api/gemini/text-cataloguing', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ titleOrIsbn })
+    });
 
-      const text = response.text || '';
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        return sanitizeAiCataloguingResult(parsed);
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.result) {
+        return sanitizeAiCataloguingResult(data.result);
       }
-    } catch (err) {
-      console.warn('Gemini API cataloguing call fell back to smart generator:', err);
+    } else {
+      const errorData = await res.json().catch(() => null);
+      console.warn('Server text cataloguing error response:', errorData || res.statusText);
     }
+  } catch (err) {
+    console.warn('Network error reaching /api/gemini/text-cataloguing:', err);
   }
 
   // Domain-specific intelligent fallback
@@ -346,45 +257,35 @@ Return a strict JSON object with these fields:
 
 /**
  * AI Librarian Assistant Chat Copilot Response Generator for PLiMS v3.0
+ * Calls server-side Gemini 3.7 Flash endpoint via /api/gemini/copilot
  */
-export async function askGeminiCopilot(userPrompt: string, conversationHistory: { sender: 'user' | 'ai'; text: string }[]): Promise<string> {
-  const client = getAiClient();
-  if (client) {
-    try {
-      const formattedHistory = conversationHistory.map(m => `${m.sender.toUpperCase()}: ${m.text}`).join('\n');
-      const response = await client.models.generateContent({
-        model: 'gemini-3.7-flash',
-        contents: `You are the official PLiMS v3.0 Gemini Library Copilot and Senior AI Information Scientist for the Pakistan Library Management System (PLiMS v3.0 OSS AI Edition).
-You have full comprehensive knowledge of PLiMS v3.0 modules, services, architectures, and workflows:
+export async function askGeminiCopilot(
+  userPrompt: string,
+  conversationHistory: { sender: 'user' | 'ai'; text: string }[]
+): Promise<string> {
+  try {
+    const res = await fetch('/api/gemini/copilot', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        userPrompt,
+        conversationHistory
+      })
+    });
 
-PLiMS v3.0 Core Modules & Capabilities:
-1. Executive Dashboard: Metrics, active issues, branch management (Add/Remove campus branches), widget customizer.
-2. Public OPAC: Real-time search, MARC21 view, online book holds, campus branch filtering, citation generation (APA/IEEE/MLA).
-3. MARC21 / RDA Cataloguing & AI Auto-Tagging: Vision Book Cover AI scanner, Title/ISBN AI metadata extraction, accession barcode generator, DDC 23 classification.
-4. Authority Control (LCSH): Library of Congress Subject Headings, personal names, corporate bodies, 1XX/5XX MARC tags, Add Authority Headings.
-5. Circulation Desk: Book issue, return, renewal, grace period rules, fine calculation (PKR 5/day), fine waiver desk, offline sync queue.
-6. Patron & Staff Directory: User management, Super Admin powers matrix, member ID card generator & HTML export, Add/Remove member controls.
-7. Digital Repository: Institutional repository, research PDFs, e-journals, thesis archiving.
-8. Acquisitions & Vendor Orders: Purchase requisitions, purchase order creation (Add PO), vendor management (Add Vendor), budget heads.
-9. Serials & Periodicals Control: Subscription management (Add Subscription), issue check-ins, ISSN tracking, claims.
-10. Stock Verification & Barcode Generator: Physical shelf audits, barcode label printing, RFID tag encoding.
-11. Reports & Analytics: Monthly circulation trends, fine receipts, accession registers, export CSV/PDF.
-12. Architecture Specs & Manual (HELP_DOCS): System architecture documentation, MySQL/local state schemas, available exclusively to Super Admin & Head Librarians.
-
-Conversation Context:
-${formattedHistory}
-
-User Request: "${userPrompt}"
-
-Provide a detailed, expert, helpful, and professional response regarding PLiMS v3.0 services, modules, or LIS standards in clear, well-structured paragraphs with bullet points.`
-      });
-
-      if (response.text) {
-        return response.text;
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.text) {
+        return data.text;
       }
-    } catch (err) {
-      console.warn('Gemini Copilot fallback active:', err);
+    } else {
+      const errorData = await res.json().catch(() => null);
+      console.warn('Server copilot error response:', errorData || res.statusText);
     }
+  } catch (err) {
+    console.warn('Network error reaching /api/gemini/copilot:', err);
   }
 
   // Intelligent offline fallback response covering PLiMS v3.0 modules
@@ -438,4 +339,3 @@ PLiMS v3.0 (Open Source Integrated Library Automation & Information Management P
 
 *How can I assist you further with PLiMS v3.0 services or cataloguing rules?*`;
 }
-

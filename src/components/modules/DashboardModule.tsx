@@ -42,7 +42,10 @@ import {
   ExternalLink,
   ChevronDown,
   Compass,
-  BookmarkCheck
+  BookmarkCheck,
+  Key,
+  Lock,
+  ShieldCheck
 } from 'lucide-react';
 import { BookRecord, UserProfile, CirculationTransaction, SystemSettings } from '../../types/alims';
 import {
@@ -50,6 +53,7 @@ import {
   loadSavedBgConfig,
   ThemeCustomizerModal
 } from '../MainThemeBgSelector';
+import { UserProfileModal } from '../UserProfileModal';
 
 interface DashboardModuleProps {
   books: BookRecord[];
@@ -60,6 +64,7 @@ interface DashboardModuleProps {
   branches?: string[];
   onAddBranch?: (branchName: string) => void;
   onDeleteBranch?: (branchName: string) => void;
+  onUpdateUser?: (id: string, updated: Partial<UserProfile>) => void;
   onNavigateTab?: (tab: any) => void;
   onOpenAiAssistant?: () => void;
 }
@@ -133,6 +138,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   branches = ['Central Campus Library (Islamabad)', 'Engineering Campus Library (Lahore)', 'Medical Sciences Library (Karachi)'],
   onAddBranch,
   onDeleteBranch,
+  onUpdateUser,
   onNavigateTab,
   onOpenAiAssistant
 }) => {
@@ -191,6 +197,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const [isCustomizeModalOpen, setIsCustomizeModalOpen] = useState(false);
   const [bgConfig, setBgConfig] = useState<MainPageBgConfig>(() => loadSavedBgConfig());
   const [isThemeStudioOpen, setIsThemeStudioOpen] = useState(false);
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [draggedWidgetId, setDraggedWidgetId] = useState<string | null>(null);
   const [dragOverWidgetId, setDragOverWidgetId] = useState<string | null>(null);
 
@@ -448,6 +455,17 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <span className="hidden sm:inline">Theme Studio</span>
             </button>
 
+            {/* Update Password / Security Button */}
+            <button
+              type="button"
+              onClick={() => setIsPasswordModalOpen(true)}
+              className="px-3.5 py-2.5 rounded-xl bg-white/20 hover:bg-white/30 border border-white/40 text-white font-bold text-xs flex items-center space-x-2 transition-all cursor-pointer shadow-sm backdrop-blur-sm"
+              title="Replace and update your secure password"
+            >
+              <Lock className="h-4 w-4 text-white" />
+              <span className="hidden sm:inline">Update Password</span>
+            </button>
+
             {/* Customize Layout Button */}
             <button
               type="button"
@@ -540,6 +558,37 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               <span className="font-semibold text-[11px]">RFID Stock Audit</span>
             </div>
             <ChevronRight className="h-3 w-3 text-emerald-200 group-hover:translate-x-0.5 transition-transform" />
+          </button>
+        </div>
+      </div>
+
+      {/* SYSTEM CREDENTIALS & SECURITY NOTICE BANNER */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#003816] via-[#004d20] to-[#047857] border border-emerald-500/40 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center space-x-3.5">
+          <div className="p-2.5 rounded-xl bg-white/10 border border-white/20 text-emerald-300 shrink-0">
+            <ShieldCheck className="h-5 w-5" />
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-bold text-sm text-white">System Security & Access Credentials</h3>
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                Current User: {currentUser?.memberCode || 'LIB-101'} ({currentUser?.name})
+              </span>
+            </div>
+            <p className="text-xs text-emerald-100/90 leading-relaxed max-w-3xl">
+              Initial system credentials are automatically provided in the fields. You can replace and update your secure password anytime from the Dashboard and it remain same and secure.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center space-x-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsPasswordModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-white hover:bg-emerald-50 text-[#00401a] font-bold text-xs flex items-center space-x-2 shadow-md transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Key className="h-4 w-4 text-[#00401a]" />
+            <span>Update Secure Password</span>
           </button>
         </div>
       </div>
@@ -1286,6 +1335,23 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         config={bgConfig}
         onChangeConfig={setBgConfig}
       />
+
+      {/* 5. USER PROFILE & PASSWORD SECURITY MODAL */}
+      {currentUser && (
+        <UserProfileModal
+          isOpen={isPasswordModalOpen}
+          onClose={() => setIsPasswordModalOpen(false)}
+          currentUser={currentUser}
+          initialTab="PASSWORD"
+          onUpdateUser={(id, updated) => {
+            if (onUpdateUser) {
+              onUpdateUser(id, updated);
+            }
+            showActionToast('Password updated securely! Your new password is now active.');
+          }}
+          settings={settings}
+        />
+      )}
     </div>
   );
 };

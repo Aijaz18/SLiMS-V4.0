@@ -568,22 +568,24 @@ export function App() {
 
   if (!isAuthenticated) {
     return (
-      <LoginPage
-        users={users}
-        branches={settings.branches}
-        books={books}
-        onLoginSuccess={(user, branch) => {
-          setCurrentUser(user);
-          setActiveBranch(branch);
-          setIsAuthenticated(true);
-          if (['STUDENT', 'FACULTY', 'RESEARCH_SCHOLAR'].includes(user.role)) {
-            setCurrentTab('MY_LIBRARY');
-          } else {
-            setCurrentTab('DASHBOARD');
-          }
-        }}
-        onRegisterUser={(newUser, branch) => handleRegisterUser(newUser, branch)}
-      />
+      <ErrorBoundary fallbackTitle="Portal Access Recovery">
+        <LoginPage
+          users={users}
+          branches={settings.branches}
+          books={books}
+          onLoginSuccess={(user, branch) => {
+            setCurrentUser(user);
+            setActiveBranch(branch);
+            setIsAuthenticated(true);
+            if (['STUDENT', 'FACULTY', 'RESEARCH_SCHOLAR'].includes(user.role)) {
+              setCurrentTab('MY_LIBRARY');
+            } else {
+              setCurrentTab('DASHBOARD');
+            }
+          }}
+          onRegisterUser={(newUser, branch) => handleRegisterUser(newUser, branch)}
+        />
+      </ErrorBoundary>
     );
   }
 
@@ -653,6 +655,7 @@ export function App() {
                 branches={settings.branches}
                 onAddBranch={handleAddBranch}
                 onDeleteBranch={handleDeleteBranch}
+                onUpdateUser={handleUpdateUser}
                 onNavigateTab={setCurrentTab}
                 onOpenAiAssistant={() => setCurrentTab('AI_ASSISTANT')}
               />

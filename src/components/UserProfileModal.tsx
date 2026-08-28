@@ -25,6 +25,7 @@ interface UserProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: UserProfile;
+  initialTab?: 'PROFILE' | 'PASSWORD';
   onUpdateUser?: (id: string, updated: Partial<UserProfile>) => void;
   onOpenThemeStudio?: () => void;
   settings?: SystemSettings;
@@ -34,11 +35,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   isOpen,
   onClose,
   currentUser,
+  initialTab = 'PROFILE',
   onUpdateUser,
   onOpenThemeStudio,
   settings
 }) => {
-  const [activeTab, setActiveTab] = useState<'PROFILE' | 'PASSWORD'>('PROFILE');
+  const [activeTab, setActiveTab] = useState<'PROFILE' | 'PASSWORD'>(initialTab);
 
   const [form, setForm] = useState<Partial<UserProfile>>({
     name: currentUser.name || '',
@@ -60,6 +62,12 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   useEffect(() => {
     if (currentUser) {
@@ -391,8 +399,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <Shield className="h-4 w-4 text-emerald-400" />
                 <span>Replace Temporary or Current Password</span>
               </div>
-              <p className="text-xs text-[#a1a1aa]">
-                Enter your current temporary password to establish a new secure password. Once saved, the old password will no longer be accepted during login.
+              <p className="text-xs text-[#a1a1aa] leading-relaxed">
+                Initial system credentials are automatically provided in the fields. You can replace and update your secure password anytime from the Dashboard and it will remain the same and secure. Once updated, your new password will be required for all future sign-ins.
               </p>
             </div>
 

@@ -79,9 +79,19 @@ export function setSimulatedOfflineMode(val: boolean): void {
   saveLocalData(STORAGE_KEYS.SIMULATED_OFFLINE, val);
 }
 
-// --- Service Worker Registration ---
+// --- Service Worker Registration & Cache Management ---
 export function registerLibraryServiceWorker(): void {
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+    // In dev / iframe mode, unregister old service workers to avoid stale cache locks
+    if (window.location.hostname === 'localhost' || window.location.hostname.includes('run.app')) {
+      navigator.serviceWorker.getRegistrations().then((registrations) => {
+        for (const registration of registrations) {
+          registration.unregister().catch(() => {});
+        }
+      }).catch(() => {});
+      return;
+    }
+
     const register = () => {
       try {
         navigator.serviceWorker
@@ -90,7 +100,7 @@ export function registerLibraryServiceWorker(): void {
             console.log('[PSLiMS SW] Service Worker registered successfully with scope:', reg.scope);
           })
           .catch((err) => {
-            console.warn('[PSLiMS SW] Service Worker registration skipped or failed:', err);
+            console.warn('[PSLiMS SW] Service Worker registration skipped:', err);
           });
       } catch (err) {
         console.warn('[PSLiMS SW] Service Worker register error:', err);

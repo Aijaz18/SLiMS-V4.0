@@ -498,13 +498,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </div>
 
             {/* System Security & Password Policy Note */}
-            <div className="p-4 rounded-xl border border-[#27272a] bg-[#121214] space-y-2.5">
-              <div className="text-xs font-mono font-bold text-[#a1a1aa] uppercase tracking-wider flex items-center space-x-2">
+            <div className="p-4 rounded-xl border border-emerald-500/30 bg-[#00401a]/20 space-y-2.5">
+              <div className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider flex items-center space-x-2">
                 <Lock className="h-3.5 w-3.5 text-emerald-400" />
                 <span>Account Access & Password Policy</span>
               </div>
-              <p className="text-xs text-[#a1a1aa] leading-relaxed">
-                Initial system credentials are automatically provided in the fields. You can replace and update your secure password anytime from the <strong className="text-[#fafafa]">Dashboard &gt; Profile Settings</strong>.
+              <p className="text-xs text-zinc-300 leading-relaxed">
+                Initial system credentials are automatically provided in the fields. You can replace and update your secure password anytime from the Dashboard and it remain same and secure.
               </p>
             </div>
           </div>
