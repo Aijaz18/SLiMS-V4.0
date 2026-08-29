@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
   Building2,
@@ -57,11 +57,33 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [loginType, setLoginType] = useState<'STAFF' | 'STUDENT'>('STAFF');
   const [selectedBranch, setSelectedBranch] = useState<string>(branches[0] || 'Central Academic Library');
   
+  // Find default staff or student profile from persisted users list
+  const defaultStaffUser = users.find(u => u.memberCode === 'LIB-101' || u.id === 'usr_lib1') ||
+    users.find(u => ['LIBRARIAN', 'SUPER_ADMIN', 'ASSISTANT_LIBRARIAN', 'ACCOUNTS_OFFICER'].includes(u.role)) ||
+    users[0];
+
+  const defaultStudentUser = users.find(u => ['STUDENT', 'FACULTY', 'RESEARCH_SCHOLAR'].includes(u.role)) ||
+    users.find(u => u.memberCode.startsWith('STU')) ||
+    users[0];
+
   // Login Form States
-  const [userIdInput, setUserIdInput] = useState<string>('LIB-101');
-  const [passwordInput, setPasswordInput] = useState<string>('lib123');
+  const [userIdInput, setUserIdInput] = useState<string>(() => defaultStaffUser?.memberCode || 'LIB-101');
+  const [passwordInput, setPasswordInput] = useState<string>(() => defaultStaffUser?.password || (defaultStaffUser?.role === 'SUPER_ADMIN' ? 'admin123' : 'lib123'));
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [rememberMe, setRememberMe] = useState<boolean>(true);
+
+  // Sync password when user list updates (e.g. after a password change)
+  useEffect(() => {
+    const matched = users.find(
+      u =>
+        u.memberCode.toLowerCase() === userIdInput.trim().toLowerCase() ||
+        u.email.toLowerCase() === userIdInput.trim().toLowerCase() ||
+        u.id.toLowerCase() === userIdInput.trim().toLowerCase()
+    );
+    if (matched && matched.password) {
+      setPasswordInput(matched.password);
+    }
+  }, [users, userIdInput]);
 
   // Registration Form States
   const [regName, setRegName] = useState<string>('');
@@ -99,7 +121,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const handleQuickSelectUser = (user: UserProfile, defaultPass: string) => {
     setAuthMode('LOGIN');
     setUserIdInput(user.memberCode || user.email);
-    setPasswordInput(defaultPass);
+    setPasswordInput(user.password || defaultPass);
     if (['FACULTY', 'STUDENT', 'RESEARCH_SCHOLAR'].includes(user.role)) {
       setLoginType('STUDENT');
     } else {
@@ -562,7 +584,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     <div className="flex space-x-2">
                       <button
                         type="button"
-                        onClick={() => setLoginType('STAFF')}
+                        onClick={() => {
+                          setLoginType('STAFF');
+                          const staff = users.find(u => u.memberCode === 'LIB-101' || u.id === 'usr_lib1') ||
+                            users.find(u => ['LIBRARIAN', 'SUPER_ADMIN', 'ASSISTANT_LIBRARIAN', 'ACCOUNTS_OFFICER'].includes(u.role)) ||
+                            users[0];
+                          if (staff) {
+                            setUserIdInput(staff.memberCode || staff.email);
+                            setPasswordInput(staff.password || (staff.role === 'SUPER_ADMIN' ? 'admin123' : 'lib123'));
+                          }
+                          setErrorMessage(null);
+                        }}
                         className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                           loginType === 'STAFF' ? 'bg-blue-500/20 text-blue-400 border border-blue-500/40' : 'text-[#a1a1aa]'
                         }`}
@@ -571,7 +603,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setLoginType('STUDENT')}
+                        onClick={() => {
+                          setLoginType('STUDENT');
+                          const student = users.find(u => ['STUDENT', 'FACULTY', 'RESEARCH_SCHOLAR'].includes(u.role)) ||
+                            users.find(u => u.memberCode.startsWith('STU')) ||
+                            users[0];
+                          if (student) {
+                            setUserIdInput(student.memberCode || student.email);
+                            setPasswordInput(student.password || 'student123');
+                          }
+                          setErrorMessage(null);
+                        }}
                         className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                           loginType === 'STUDENT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' : 'text-[#a1a1aa]'
                         }`}

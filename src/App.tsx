@@ -79,8 +79,11 @@ export function App() {
   const [digitalAssets, setDigitalAssets] = useState<DigitalAsset[]>(() => loadLocalData('pslims_db_digital_assets', initialDigitalAssets));
   const [reservations, setReservations] = useState<BookReservation[]>(() => loadLocalData('pslims_db_reservations', initialReservations));
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
-  // Active logged in user profile (Default Head Librarian Prof. Sarah Jenkins)
-  const [currentUser, setCurrentUser] = useState<UserProfile>(initialUsers[1]);
+  // Active logged in user profile (dynamically synced with persisted users state)
+  const [currentUser, setCurrentUser] = useState<UserProfile>(() => {
+    const loadedUsers = loadLocalData<UserProfile[]>('pslims_db_users', initialUsers);
+    return loadedUsers.find(u => u.id === 'usr_lib1' || u.memberCode === 'LIB-101') || loadedUsers[0] || initialUsers[1];
+  });
 
   // Register PWA Service Worker & Save Local Storage Effects
   useEffect(() => {
@@ -162,7 +165,11 @@ export function App() {
   };
 
   const handleUpdateUser = (id: string, updated: Partial<UserProfile>) => {
-    setUsers(prev => prev.map(u => (u.id === id ? { ...u, ...updated } : u)));
+    setUsers(prev => {
+      const updatedList = prev.map(u => (u.id === id ? { ...u, ...updated } : u));
+      saveLocalData('pslims_db_users', updatedList);
+      return updatedList;
+    });
     if (currentUser.id === id) {
       setCurrentUser(prev => ({ ...prev, ...updated }));
     }
