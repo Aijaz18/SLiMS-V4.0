@@ -41,7 +41,7 @@ import {
 } from 'lucide-react';
 import { UserProfile, UserRole, StaffPower, PowerAssignmentLog } from '../../types/alims';
 import { MemberPhotoUploader } from '../MemberPhotoUploader';
-import pslimsLogo from '../../assets/images/plims_logo_1784989828181.jpg';
+import pslimsLogo from '../../assets/images/plims_emblem_logo_1788759356534.jpg';
 
 export const getRoleCardConfig = (role: string) => {
   switch (role) {
@@ -141,6 +141,16 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
   // Modal States
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [editUserForm, setEditUserForm] = useState<Partial<UserProfile>>({});
+
+  // Batch Member Add Modal
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+  const [batchRole, setBatchRole] = useState<UserRole>('STUDENT');
+  const [batchDept, setBatchDept] = useState('Computer Science');
+  const [batchBranch, setBatchBranch] = useState(branches[0] || 'Central Academic Library');
+  const [batchQuantity, setBatchQuantity] = useState(10);
+  const [batchUnlimited, setBatchUnlimited] = useState(true);
+  const [batchNamesText, setBatchNamesText] = useState('');
 
   // Member Card Modal State
   const [selectedCardUser, setSelectedCardUser] = useState<UserProfile | null>(null);
@@ -174,7 +184,7 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
       u.department || 'N/A',
       u.assignedBranch || 'Central Library',
       u.status,
-      u.maxBorrowLimit || 5,
+      (u.maxBorrowLimit || 5) >= 9999 ? 'Unlimited' : (u.maxBorrowLimit || 5),
       u.currentBorrowed || u.activeBorrowCount || 0,
       u.finePending || 0
     ]);
@@ -257,13 +267,11 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
       padding-bottom: 8px;
     }
     .inst-logo {
-      width: 36px;
-      height: 36px;
-      border-radius: 8px;
-      object-fit: contain;
-      background: rgba(255,255,255,0.15);
-      padding: 2px;
-      border: 1px solid rgba(255,255,255,0.25);
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1.5px solid rgba(255,255,255,0.4);
     }
     .inst-info {
       flex: 1;
@@ -393,7 +401,7 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
     <div class="card-footer">
       <div class="barcode">|||| ||| ||||| |||| ${user.memberCode}</div>
       <div class="validity">
-        <div>Borrow Limit: <strong>${user.maxBorrowLimit || 5} Books</strong></div>
+        <div>Borrow Limit: <strong>${(user.maxBorrowLimit || 5) >= 9999 ? 'Unlimited Books (∞ No Cap)' : `${user.maxBorrowLimit || 5} Books`}</strong></div>
         <div>Valid Until: <strong>${validUntilStr}</strong></div>
       </div>
     </div>
@@ -575,6 +583,69 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
     });
   };
 
+  const handleOpenEdit = (user: UserProfile) => {
+    setEditingUser(user);
+    setEditUserForm({
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      department: user.department,
+      designation: user.designation,
+      assignedBranch: user.assignedBranch,
+      status: user.status,
+      maxBorrowLimit: user.maxBorrowLimit !== undefined ? user.maxBorrowLimit : 5,
+      avatarUrl: user.avatarUrl,
+      phone: user.phone || user.mobileNo
+    });
+  };
+
+  const handleSaveEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser || !onUpdateUser) return;
+    onUpdateUser(editingUser.id, editUserForm);
+    setDownloadToast(`Updated member record & privileges for "${editUserForm.name || editingUser.name}"!`);
+    setTimeout(() => setDownloadToast(null), 3000);
+    setEditingUser(null);
+  };
+
+  const handleBatchAddMembers = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddUser) return;
+    const names = batchNamesText.trim()
+      ? batchNamesText.split('\n').map(n => n.trim()).filter(Boolean)
+      : [];
+
+    const count = names.length > 0 ? names.length : Math.max(1, batchQuantity);
+    const borrowCap = batchUnlimited ? 99999 : (batchRole === 'FACULTY' ? 15 : 5);
+
+    for (let i = 0; i < count; i++) {
+      const name = names[i] || `${batchDept} Patron ${i + 1}`;
+      const cleanName = name.toLowerCase().replace(/[^a-z0-9]/g, '.');
+      const email = `${cleanName || 'patron'}.${Date.now().toString().slice(-4)}_${i + 1}@univ.edu.pk`;
+      const roleCode = batchRole.substring(0, 3);
+      const memberCode = `${roleCode}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+      onAddUser({
+        name,
+        email,
+        role: batchRole,
+        department: batchDept,
+        designation: batchRole === 'FACULTY' ? 'Assistant Professor' : 'Registered Member',
+        assignedBranch: batchBranch,
+        memberCode,
+        maxBorrowLimit: borrowCap,
+        status: 'ACTIVE',
+        joinedDate: new Date().toISOString().split('T')[0],
+        avatarUrl: `https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=150`
+      });
+    }
+
+    setDownloadToast(`Batch registered ${count} new members with ${batchUnlimited ? 'Unlimited (∞)' : borrowCap} borrow limit!`);
+    setTimeout(() => setDownloadToast(null), 3500);
+    setIsBatchModalOpen(false);
+    setBatchNamesText('');
+  };
+
   return (
     <div className="space-y-6">
       {/* Toast Notification */}
@@ -598,6 +669,12 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Unlimited Member Capacity Pill */}
+          <div className="px-3.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center space-x-1.5 shadow-sm">
+            <Sparkles className="h-4 w-4 text-emerald-400" />
+            <span>Patron Roster: <strong className="text-white font-mono">Unlimited Capacity (∞)</strong></span>
+          </div>
+
           {isSuperAdmin ? (
             <div className="px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-semibold flex items-center space-x-2">
               <Key className="h-4 w-4 animate-pulse" />
@@ -616,7 +693,16 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
             title="Export full patron & staff directory to CSV"
           >
             <Download className="h-4 w-4 text-emerald-400" />
-            <span>Download Members (CSV)</span>
+            <span>Download CSV</span>
+          </button>
+
+          <button
+            onClick={() => setIsBatchModalOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-medium text-xs flex items-center space-x-1.5 transition-all cursor-pointer shadow-md shadow-purple-500/20 shrink-0"
+            title="Rapidly register multiple members with unlimited capacity"
+          >
+            <Users className="h-4 w-4" />
+            <span>+ Batch Add</span>
           </button>
 
           {onOpenAddBranchModal && (
@@ -742,7 +828,7 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
                       <img
                         src={pslimsLogo}
                         alt="PLiMS Logo"
-                        className="w-7 h-7 rounded-lg object-contain bg-white/15 p-0.5 border border-white/20 shrink-0 shadow-sm"
+                        className="w-8 h-8 rounded-full object-cover border border-white/40 shrink-0 shadow-sm"
                       />
                       <div className="min-w-0">
                         <div className="text-[10px] font-black text-white uppercase font-serif tracking-wider truncate">
@@ -808,8 +894,15 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
                     </div>
                     <div className="flex justify-between items-center">
                       <span className="text-zinc-400 font-medium">Borrowed Books:</span>
-                      <span className="text-white font-semibold font-mono">
-                        {u.currentBorrowed || u.activeBorrowCount || 0} / {u.maxBorrowLimit || 5} Max
+                      <span className="text-white font-semibold font-mono flex items-center space-x-1">
+                        <span>{u.currentBorrowed || u.activeBorrowCount || 0} /</span>
+                        {(u.maxBorrowLimit || 5) >= 9999 ? (
+                          <span className="text-emerald-300 font-bold bg-emerald-500/20 px-1.5 py-0.5 rounded border border-emerald-500/30 text-[10px]">
+                            ∞ Unlimited
+                          </span>
+                        ) : (
+                          <span>{u.maxBorrowLimit || 5} Max</span>
+                        )}
                       </span>
                     </div>
                     <div className="flex justify-between items-center">
@@ -848,6 +941,17 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
                       <Download className="h-3.5 w-3.5 text-emerald-300" />
                       <span>Download</span>
                     </button>
+
+                    {onUpdateUser && (
+                      <button
+                        onClick={() => handleOpenEdit(u)}
+                        className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/30 text-amber-200 hover:bg-amber-600 hover:text-white text-[10px] font-bold flex items-center space-x-1 cursor-pointer transition-all shadow-sm"
+                        title="Edit Member Profile, Role & Borrow Limit Capacity"
+                      >
+                        <Edit className="h-3.5 w-3.5 text-amber-300" />
+                        <span>Edit Limits</span>
+                      </button>
+                    )}
 
                     {isStaff && (
                       <button
@@ -1171,14 +1275,64 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[#a1a1aa] mb-1 font-medium">Max Borrow Limit (Books)</label>
-                <input
-                  type="number"
-                  value={newUserForm.maxBorrowLimit || 5}
-                  onChange={e => setNewUserForm({ ...newUserForm, maxBorrowLimit: parseInt(e.target.value) || 5 })}
-                  className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-blue-500"
-                />
+              <div className="bg-[#09090b] p-3 rounded-xl border border-[#27272a] space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[#a1a1aa] font-medium flex items-center space-x-1.5">
+                    <span>Borrow Limit Policy</span>
+                    <span className="text-[10px] text-zinc-500">(Concurrent active checkouts)</span>
+                  </label>
+                  <label className="flex items-center space-x-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={(newUserForm.maxBorrowLimit || 5) >= 9999}
+                      onChange={e => setNewUserForm({ ...newUserForm, maxBorrowLimit: e.target.checked ? 99999 : 5 })}
+                      className="rounded accent-emerald-500 cursor-pointer h-3.5 w-3.5"
+                    />
+                    <span className="text-emerald-400 font-bold text-[11px] flex items-center space-x-1">
+                      <Sparkles className="h-3 w-3" />
+                      <span>Unlimited (∞ Uncapped)</span>
+                    </span>
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="number"
+                    min="1"
+                    disabled={(newUserForm.maxBorrowLimit || 5) >= 9999}
+                    value={(newUserForm.maxBorrowLimit || 5) >= 9999 ? '' : (newUserForm.maxBorrowLimit || 5)}
+                    placeholder={(newUserForm.maxBorrowLimit || 5) >= 9999 ? '∞ Unlimited' : '5'}
+                    onChange={e => setNewUserForm({ ...newUserForm, maxBorrowLimit: Math.max(1, parseInt(e.target.value) || 1) })}
+                    className="flex-1 bg-[#121214] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-blue-500 disabled:opacity-50 disabled:bg-emerald-950/20 disabled:text-emerald-300 font-mono text-xs"
+                  />
+                  <div className="flex items-center gap-1">
+                    {[5, 10, 25, 50].map(qty => (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => setNewUserForm({ ...newUserForm, maxBorrowLimit: qty })}
+                        className={`px-2 py-1.5 rounded-lg border text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                          newUserForm.maxBorrowLimit === qty
+                            ? 'bg-blue-600 border-blue-400 text-white'
+                            : 'bg-[#18181b] border-[#27272a] text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {qty}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setNewUserForm({ ...newUserForm, maxBorrowLimit: 99999 })}
+                      className={`px-2 py-1.5 rounded-lg border text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                        (newUserForm.maxBorrowLimit || 5) >= 9999
+                          ? 'bg-emerald-600 border-emerald-400 text-white'
+                          : 'bg-emerald-950/30 border-emerald-500/30 text-emerald-400 hover:bg-emerald-900/40'
+                      }`}
+                    >
+                      ∞ Uncapped
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="pt-3 border-t border-[#27272a] flex justify-end space-x-2">
@@ -1315,7 +1469,7 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
                             <img
                               src={pslimsLogo}
                               alt="Institution Logo"
-                              className="w-9 h-9 rounded-lg object-contain bg-white/15 p-0.5 border border-white/25 shadow-sm"
+                              className="w-10 h-10 rounded-full object-cover border border-white/40 shadow-sm shrink-0"
                             />
                             <div>
                               <div className="text-xs font-black text-white tracking-wider uppercase font-serif">
@@ -1376,7 +1530,7 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
                           </div>
 
                           <div className="text-right text-[9px] text-zinc-200 font-mono">
-                            <div>Borrow Limit: <span className="text-white font-bold">{selectedCardUser.maxBorrowLimit || 5} Books</span></div>
+                            <div>Borrow Limit: <span className="text-white font-bold">{(selectedCardUser.maxBorrowLimit || 5) >= 9999 ? '∞ Unlimited' : `${selectedCardUser.maxBorrowLimit || 5} Books`}</span></div>
                             <div>Status: <span className="text-emerald-300 font-bold">{selectedCardUser.status}</span></div>
                           </div>
                         </div>
@@ -1449,6 +1603,343 @@ export const UserMemberModule: React.FC<UserMemberModuleProps> = ({
                 <span>Copy Details</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Member Profile & Borrow Limits Modal */}
+      {editingUser && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#121214] border border-[#27272a] rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#27272a] pb-3">
+              <h3 className="text-base font-bold text-[#fafafa] flex items-center space-x-2">
+                <Edit className="h-5 w-5 text-amber-400" />
+                <span>Edit Member Record & Privileges</span>
+              </h3>
+              <button
+                onClick={() => setEditingUser(null)}
+                className="text-[#a1a1aa] hover:text-white cursor-pointer text-sm font-mono"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="space-y-3.5 text-xs max-h-[80vh] overflow-y-auto pr-1">
+              <div className="flex items-center space-x-3 p-3 rounded-xl bg-black/40 border border-white/10">
+                <img
+                  src={editUserForm.avatarUrl || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=150'}
+                  alt={editUserForm.name}
+                  className="w-12 h-12 rounded-xl object-cover border border-white/20"
+                />
+                <div>
+                  <div className="text-white font-bold text-sm">{editingUser.name}</div>
+                  <div className="text-zinc-400 font-mono text-[11px]">{editingUser.memberCode} • ID: {editingUser.id}</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={editUserForm.name || ''}
+                    onChange={e => setEditUserForm({ ...editUserForm, name: e.target.value })}
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={editUserForm.email || ''}
+                    onChange={e => setEditUserForm({ ...editUserForm, email: e.target.value })}
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Role Category</label>
+                  <select
+                    value={editUserForm.role}
+                    onChange={e => setEditUserForm({ ...editUserForm, role: e.target.value as UserRole })}
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-amber-500 cursor-pointer"
+                  >
+                    <option value="STUDENT">Student</option>
+                    <option value="FACULTY">Faculty Member</option>
+                    <option value="RESEARCH_SCHOLAR">Research Scholar</option>
+                    <option value="LIBRARIAN">Head Librarian</option>
+                    <option value="ASSISTANT_LIBRARIAN">Assistant Librarian</option>
+                    <option value="ACCOUNTS_OFFICER">Accounts Officer</option>
+                    <option value="SUPER_ADMIN">Super Admin</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Account Status</label>
+                  <select
+                    value={editUserForm.status}
+                    onChange={e => setEditUserForm({ ...editUserForm, status: e.target.value as any })}
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-amber-500 cursor-pointer"
+                  >
+                    <option value="ACTIVE">ACTIVE (Good Standing)</option>
+                    <option value="SUSPENDED">SUSPENDED (Overdue/Fine Block)</option>
+                    <option value="ALUMNI">ALUMNI (Archived)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Department</label>
+                  <input
+                    type="text"
+                    value={editUserForm.department || ''}
+                    onChange={e => setEditUserForm({ ...editUserForm, department: e.target.value })}
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Assigned Branch</label>
+                  <select
+                    value={editUserForm.assignedBranch || branches[0]}
+                    onChange={e => setEditUserForm({ ...editUserForm, assignedBranch: e.target.value })}
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-amber-500 cursor-pointer"
+                  >
+                    {branches.map(b => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Borrow Limit Policy & Unlimited Settings */}
+              <div className="bg-[#09090b] p-3.5 rounded-xl border border-amber-500/30 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-amber-300 font-semibold flex items-center space-x-1.5">
+                    <span>Borrow Limit Policy</span>
+                    <span className="text-[10px] text-zinc-400 font-normal">(Concurrent active checkouts)</span>
+                  </label>
+                  <label className="flex items-center space-x-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={(editUserForm.maxBorrowLimit || 5) >= 9999}
+                      onChange={e => setEditUserForm({ ...editUserForm, maxBorrowLimit: e.target.checked ? 99999 : 5 })}
+                      className="rounded accent-emerald-500 cursor-pointer h-3.5 w-3.5"
+                    />
+                    <span className="text-emerald-400 font-bold text-[11px] flex items-center space-x-1">
+                      <Sparkles className="h-3 w-3" />
+                      <span>Unlimited (∞ Uncapped)</span>
+                    </span>
+                  </label>
+                </div>
+
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="number"
+                    min="1"
+                    disabled={(editUserForm.maxBorrowLimit || 5) >= 9999}
+                    value={(editUserForm.maxBorrowLimit || 5) >= 9999 ? '' : (editUserForm.maxBorrowLimit || 5)}
+                    placeholder={(editUserForm.maxBorrowLimit || 5) >= 9999 ? '∞ Unlimited' : '5'}
+                    onChange={e => setEditUserForm({ ...editUserForm, maxBorrowLimit: Math.max(1, parseInt(e.target.value) || 1) })}
+                    className="flex-1 bg-[#121214] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-amber-500 disabled:opacity-50 disabled:bg-emerald-950/20 disabled:text-emerald-300 font-mono text-xs"
+                  />
+                  <div className="flex items-center gap-1">
+                    {[5, 10, 25, 50].map(qty => (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => setEditUserForm({ ...editUserForm, maxBorrowLimit: qty })}
+                        className={`px-2 py-1.5 rounded-lg border text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                          editUserForm.maxBorrowLimit === qty
+                            ? 'bg-amber-600 border-amber-400 text-white'
+                            : 'bg-[#18181b] border-[#27272a] text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {qty}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setEditUserForm({ ...editUserForm, maxBorrowLimit: 99999 })}
+                      className={`px-2 py-1.5 rounded-lg border text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                        (editUserForm.maxBorrowLimit || 5) >= 9999
+                          ? 'bg-emerald-600 border-emerald-400 text-white'
+                          : 'bg-emerald-950/30 border-emerald-500/30 text-emerald-400 hover:bg-emerald-900/40'
+                      }`}
+                    >
+                      ∞ Uncapped
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[#27272a] flex justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="px-4 py-2 rounded-xl bg-[#09090b] border border-[#27272a] text-[#a1a1aa] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer shadow-md shadow-amber-500/20"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Add Members Modal (Unlimited Capacity Patron Ingestion) */}
+      {isBatchModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#121214] border border-[#27272a] rounded-2xl p-6 max-w-lg w-full space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#27272a] pb-3">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 rounded-xl bg-purple-500/10 border border-purple-500/30 text-purple-400">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#fafafa]">Batch Member Registration</h3>
+                  <p className="text-xs text-purple-300">Unlimited capacity patron intake & high-volume accessioning</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsBatchModalOpen(false)}
+                className="text-[#a1a1aa] hover:text-white cursor-pointer text-sm font-mono"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleBatchAddMembers} className="space-y-3.5 text-xs max-h-[80vh] overflow-y-auto pr-1">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Department Preset</label>
+                  <input
+                    type="text"
+                    required
+                    value={batchDept}
+                    onChange={e => setBatchDept(e.target.value)}
+                    placeholder="e.g. Computer Science / Business"
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Role Preset</label>
+                  <select
+                    value={batchRole}
+                    onChange={e => setBatchRole(e.target.value as UserRole)}
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-purple-500 cursor-pointer"
+                  >
+                    <option value="STUDENT">Student</option>
+                    <option value="FACULTY">Faculty Member</option>
+                    <option value="RESEARCH_SCHOLAR">Research Scholar</option>
+                    <option value="LIBRARIAN">Head Librarian</option>
+                    <option value="ASSISTANT_LIBRARIAN">Assistant Librarian</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[#a1a1aa] mb-1 font-medium">Assigned Library Branch</label>
+                <select
+                  value={batchBranch}
+                  onChange={e => setBatchBranch(e.target.value)}
+                  className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-purple-500 cursor-pointer"
+                >
+                  {branches.map(b => (
+                    <option key={b} value={b}>{b}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[#a1a1aa] font-medium">Paste Member Names (Optional, 1 per line)</label>
+                  <span className="text-[10px] text-zinc-400">Or use sequential generator below</span>
+                </div>
+                <textarea
+                  rows={4}
+                  value={batchNamesText}
+                  onChange={e => setBatchNamesText(e.target.value)}
+                  placeholder="Ali Ahmed&#10;Fatima Noor&#10;Muhammad Bilal&#10;Zainab Khan"
+                  className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-purple-500 font-mono text-xs"
+                />
+              </div>
+
+              {!batchNamesText.trim() && (
+                <div>
+                  <label className="block text-[#a1a1aa] mb-1 font-medium">Count of Members to Auto-Generate</label>
+                  <div className="flex items-center space-x-2">
+                    <input
+                      type="number"
+                      min="1"
+                      value={batchQuantity}
+                      onChange={e => setBatchQuantity(Math.max(1, parseInt(e.target.value) || 1))}
+                      className="w-24 bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-purple-500 font-mono"
+                    />
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[5, 10, 25, 50, 100].map(cnt => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => setBatchQuantity(cnt)}
+                          className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition-all cursor-pointer ${
+                            batchQuantity === cnt
+                              ? 'bg-purple-600 border-purple-400 text-white'
+                              : 'bg-[#18181b] border-[#27272a] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          +{cnt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Unlimited Borrow Limit Policy */}
+              <div className="bg-purple-950/20 border border-purple-500/30 p-3 rounded-xl flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <div className="text-purple-300 font-semibold flex items-center space-x-1.5">
+                    <Sparkles className="h-4 w-4 text-purple-400" />
+                    <span>Unlimited Borrowing Privilege</span>
+                  </div>
+                  <p className="text-[10px] text-zinc-400">Grant unlimited book checkouts (∞ uncapped) to all generated members</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={batchUnlimited}
+                  onChange={e => setBatchUnlimited(e.target.checked)}
+                  className="rounded accent-purple-500 cursor-pointer h-4 w-4"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-[#27272a] flex justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setIsBatchModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-[#09090b] border border-[#27272a] text-[#a1a1aa] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold cursor-pointer shadow-md shadow-purple-500/20 flex items-center space-x-1.5"
+                >
+                  <Users className="h-4 w-4" />
+                  <span>Execute Unlimited Batch Ingestion</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

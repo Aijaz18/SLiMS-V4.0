@@ -85,8 +85,12 @@ export const AccountSummaryCard: React.FC<AccountSummaryCardProps> = ({
         </div>
 
         <div className="p-2.5 rounded-xl bg-[#09090b] border border-[#27272a]">
-          <div className="text-base font-bold text-purple-400">{currentUser?.maxBorrowLimit || 5}</div>
-          <div className="text-[10px] text-[#a1a1aa]">Max Limit</div>
+          <div className="text-base font-bold text-purple-400">
+            {(currentUser?.maxBorrowLimit || 5) >= 9999 ? '∞' : (currentUser?.maxBorrowLimit || 5)}
+          </div>
+          <div className="text-[10px] text-[#a1a1aa]">
+            {(currentUser?.maxBorrowLimit || 5) >= 9999 ? 'Unlimited' : 'Max Limit'}
+          </div>
         </div>
       </div>
 

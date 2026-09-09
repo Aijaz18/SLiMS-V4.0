@@ -62,6 +62,7 @@ import {
   generateLabelDataUrl,
   printBarcodeStickerSheets
 } from '../barcode/barcodeLabelRenderer';
+import pslimsLogo from '../../assets/images/plims_emblem_logo_1788759356534.jpg';
 
 interface BarcodeGeneratorModuleProps {
   books?: BookRecord[];
@@ -1722,10 +1723,8 @@ export const BarcodeGeneratorModule: React.FC<BarcodeGeneratorModuleProps> = ({
                   /* Patron Smart Card Preview */
                   <div className="p-6 rounded-2xl bg-gradient-to-r from-zinc-900 via-zinc-800 to-zinc-900 text-white shadow-2xl border border-zinc-700 relative overflow-hidden max-w-md mx-auto">
                     <div className="flex items-center justify-between border-b border-zinc-700 pb-3">
-                      <div className="flex items-center space-x-2">
-                        <div className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400">
-                          <Radio className="h-4 w-4" />
-                        </div>
+                      <div className="flex items-center space-x-2.5">
+                        <img src={pslimsLogo} alt="PLiMS Emblem" className="w-6 h-6 rounded-full object-cover border border-emerald-400/40" />
                         <span className="text-xs font-bold uppercase tracking-wider text-zinc-200">Patron Contactless Smart ID</span>
                       </div>
                       <span className="text-[10px] font-mono bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded border border-purple-500/30">

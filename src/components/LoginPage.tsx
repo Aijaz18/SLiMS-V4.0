@@ -7,27 +7,30 @@ import {
   ArrowRight,
   BookOpen,
   Sparkles,
+  CheckCircle,
   CheckCircle2,
   AlertCircle,
   Eye,
   EyeOff,
-  Briefcase,
-  GraduationCap,
-  Library,
   UserPlus,
   LogIn,
   Search,
   Filter,
-  Tag,
   Bookmark,
   Share2,
-  CheckCircle,
-  XCircle,
   FileText,
-  Palette,
-  Scale
+  KeyRound,
+  Shield,
+  Phone,
+  Mail,
+  GraduationCap,
+  Layers,
+  BarChart3,
+  Cloud,
+  Check,
+  ArrowLeft
 } from 'lucide-react';
-import { UserProfile, UserRole, BookRecord, AppTheme } from '../types/alims';
+import { UserProfile, UserRole, BookRecord } from '../types/alims';
 import { MemberPhotoUploader } from './MemberPhotoUploader';
 import { DigitalLibrarianChatbot } from './DigitalLibrarianChatbot';
 import { LicenseModal } from './LicenseModal';
@@ -36,14 +39,17 @@ import {
   loadSavedBgConfig,
   BackgroundLayer
 } from './MainThemeBgSelector';
-import pslimsLogo from '../assets/images/plims_logo_1784989828181.jpg';
+import pslimsLogo from '../assets/images/plims_emblem_logo_1788759356534.jpg';
+import { GoogleLoginButton } from './GoogleLoginButton';
+import { processGoogleUserAuth, GoogleOAuthPayload } from '../services/googleAuth';
 
 interface LoginPageProps {
   users: UserProfile[];
   branches: string[];
   books?: BookRecord[];
-  onLoginSuccess: (user: UserProfile, branch: string) => void;
+  onLoginSuccess: (user: UserProfile, branch: string, auditAction?: any) => void;
   onRegisterUser: (newUser: UserProfile, branch: string) => void;
+  onUpdateUser?: (id: string, updated: Partial<UserProfile>) => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({
@@ -51,193 +57,191 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   branches,
   books = [],
   onLoginSuccess,
-  onRegisterUser
+  onRegisterUser,
+  onUpdateUser,
 }) => {
-  const [authMode, setAuthMode] = useState<'LOGIN' | 'REGISTER' | 'OPAC'>('LOGIN');
-  const [loginType, setLoginType] = useState<'STAFF' | 'STUDENT'>('STAFF');
-  const [selectedBranch, setSelectedBranch] = useState<string>(branches[0] || 'Central Academic Library');
-  
-  // Find default staff or student profile from persisted users list
-  const defaultStaffUser = users.find(u => u.memberCode === 'LIB-101' || u.id === 'usr_lib1') ||
-    users.find(u => ['LIBRARIAN', 'SUPER_ADMIN', 'ASSISTANT_LIBRARIAN', 'ACCOUNTS_OFFICER'].includes(u.role)) ||
-    users[0];
+  // Authentication View Modes:
+  // 'PORTAL': The primary landing portal (Continue with Google / Register New User)
+  // 'REGISTER': Academic membership registration workflow
+  // 'OPAC': Public catalog and MARC21 book search
+  const [authMode, setAuthMode] = useState<'PORTAL' | 'REGISTER' | 'OPAC'>('PORTAL');
 
-  const defaultStudentUser = users.find(u => ['STUDENT', 'FACULTY', 'RESEARCH_SCHOLAR'].includes(u.role)) ||
-    users.find(u => u.memberCode.startsWith('STU')) ||
-    users[0];
+  // Selected Branch (Default: Central Academic Library)
+  const [selectedBranch, setSelectedBranch] = useState<string>(() => branches[0] || 'Central Academic Library');
 
-  // Login Form States
-  const [userIdInput, setUserIdInput] = useState<string>(() => defaultStaffUser?.memberCode || 'LIB-101');
-  const [passwordInput, setPasswordInput] = useState<string>(() => defaultStaffUser?.password || (defaultStaffUser?.role === 'SUPER_ADMIN' ? 'admin123' : 'lib123'));
-  const [showPassword, setShowPassword] = useState<boolean>(false);
-  const [rememberMe, setRememberMe] = useState<boolean>(true);
-
-  // Sync password when user list updates (e.g. after a password change)
-  useEffect(() => {
-    const matched = users.find(
-      u =>
-        u.memberCode.toLowerCase() === userIdInput.trim().toLowerCase() ||
-        u.email.toLowerCase() === userIdInput.trim().toLowerCase() ||
-        u.id.toLowerCase() === userIdInput.trim().toLowerCase()
-    );
-    if (matched && matched.password) {
-      setPasswordInput(matched.password);
-    }
-  }, [users, userIdInput]);
-
-  // Registration Form States
+  // Registration Form State (Strictly empty, user chooses their own secure password)
   const [regName, setRegName] = useState<string>('');
   const [regEmail, setRegEmail] = useState<string>('');
-  const [regAvatarUrl, setRegAvatarUrl] = useState<string>('');
-  const [regMemberCode, setRegMemberCode] = useState<string>('');
-  const [regRole, setRegRole] = useState<UserRole>('LIBRARIAN');
-  const [regDepartment, setRegDepartment] = useState<string>('Library & Information Science');
-  const [regDesignation, setRegDesignation] = useState<string>('Assistant Librarian');
+  const [regPhone, setRegPhone] = useState<string>('');
+  const [regRole, setRegRole] = useState<'STUDENT' | 'FACULTY' | 'RESEARCH_SCHOLAR' | 'GUEST'>('STUDENT');
+  const [regDepartment, setRegDepartment] = useState<string>('Computer Science & Information Technology');
   const [regPassword, setRegPassword] = useState<string>('');
   const [regConfirmPassword, setRegConfirmPassword] = useState<string>('');
+  const [showRegPassword, setShowRegPassword] = useState<boolean>(false);
+  const [regAvatarUrl, setRegAvatarUrl] = useState<string>('');
 
-  // OPAC Search States on First Page
-  const [opacSearchQuery, setOpacSearchQuery] = useState<string>('');
-  const [opacDeptFilter, setOpacDeptFilter] = useState<string>('ALL');
-  const [selectedBookForMarc, setSelectedBookForMarc] = useState<BookRecord | null>(null);
-
+  // Status & Feedback Messages
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // Background Theme Customizer State
-  const [bgConfig] = useState<MainPageBgConfig>(() => loadSavedBgConfig());
-  const [isLicenseModalOpen, setIsLicenseModalOpen] = useState<boolean>(false);
+  // OPAC Catalog State
+  const [opacSearchQuery, setOpacSearchQuery] = useState<string>('');
+  const [opacDeptFilter, setOpacDeptFilter] = useState<string>('ALL');
+  const [selectedOpacBook, setSelectedOpacBook] = useState<BookRecord | null>(null);
 
-  // Staff and Librarian quick selector accounts
-  const staffAccounts = users.filter(u =>
-    ['SUPER_ADMIN', 'SYSTEM_ADMIN', 'PRINCIPAL', 'LIBRARIAN', 'ASSISTANT_LIBRARIAN', 'ACCOUNTS_OFFICER'].includes(u.role)
-  );
+  // Modals & UI Config
+  const [showLicenseModal, setShowLicenseModal] = useState<boolean>(false);
+  const [bgConfig, setBgConfig] = useState<MainPageBgConfig>(() => loadSavedBgConfig());
 
-  const studentAccounts = users.filter(u =>
-    ['FACULTY', 'STUDENT', 'RESEARCH_SCHOLAR'].includes(u.role)
-  );
+  // Dynamic Background Config sync
+  useEffect(() => {
+    const handleStorage = () => setBgConfig(loadSavedBgConfig());
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
-  const handleQuickSelectUser = (user: UserProfile, defaultPass: string) => {
-    setAuthMode('LOGIN');
-    setUserIdInput(user.memberCode || user.email);
-    setPasswordInput(user.password || defaultPass);
-    if (['FACULTY', 'STUDENT', 'RESEARCH_SCHOLAR'].includes(user.role)) {
-      setLoginType('STUDENT');
-    } else {
-      setLoginType('STAFF');
-    }
-    setErrorMessage(null);
-  };
-
-  const handleLoginSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-
-    if (!userIdInput.trim()) {
-      setErrorMessage('Please enter a valid User ID, Member Code, or Email address.');
-      return;
-    }
-
-    if (!passwordInput) {
-      setErrorMessage('Please enter your account password.');
-      return;
-    }
-
-    setIsSubmitting(true);
-
-    setTimeout(() => {
-      const matchedUser = users.find(
-        u =>
-          u.memberCode.toLowerCase() === userIdInput.trim().toLowerCase() ||
-          u.email.toLowerCase() === userIdInput.trim().toLowerCase() ||
-          u.id.toLowerCase() === userIdInput.trim().toLowerCase()
-      );
-
-      if (matchedUser) {
-        // Verify password with user password (or fallback to default passwords)
-        const expectedPassword = matchedUser.password || (matchedUser.role === 'SUPER_ADMIN' ? 'admin123' : 'lib123');
-        if (passwordInput !== expectedPassword) {
-          setIsSubmitting(false);
-          setErrorMessage('Incorrect password. If you recently changed your password from the Dashboard, please enter your new password.');
-          return;
-        }
-
-        setIsSubmitting(false);
-        onLoginSuccess(matchedUser, selectedBranch);
-      } else {
-        setIsSubmitting(false);
-        setErrorMessage(`No account found matching User ID '${userIdInput}'. You can click 'Register Account' to create a new profile!`);
-      }
-    }, 400);
-  };
-
+  /**
+   * Secure New User Registration Handler
+   * Strictly restricts self-registration to non-administrative academic roles.
+   * Enforces user-chosen password of at least 6 characters.
+   */
   const handleRegisterSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (!regName.trim()) {
-      setErrorMessage('Full name is required.');
+    const name = regName.trim();
+    const email = regEmail.trim().toLowerCase();
+    const phone = regPhone.trim();
+
+    if (!name) {
+      setErrorMessage('Please provide your full legal name.');
       return;
     }
 
-    if (!regEmail.trim() || !regEmail.includes('@')) {
-      setErrorMessage('Please enter a valid email address.');
+    if (!email || !email.includes('@')) {
+      setErrorMessage('Please provide a valid email address.');
       return;
     }
 
-    if (!regPassword) {
-      setErrorMessage('Please specify a security password.');
+    if (!phone) {
+      setErrorMessage('Please provide a contact mobile number.');
+      return;
+    }
+
+    if (!regPassword || regPassword.length < 6) {
+      setErrorMessage('Account password must be at least 6 characters long.');
       return;
     }
 
     if (regPassword !== regConfirmPassword) {
-      setErrorMessage('Passwords do not match. Please verify both fields.');
+      setErrorMessage('Passwords do not match. Please ensure both fields are identical.');
       return;
     }
 
-    const codeToUse = regMemberCode.trim() || (regRole === 'STUDENT' ? `STU-2026-${Math.floor(100 + Math.random() * 900)}` : `LIB-2026-${Math.floor(100 + Math.random() * 900)}`);
-    const existing = users.find(u => u.email.toLowerCase() === regEmail.trim().toLowerCase() || u.memberCode.toLowerCase() === codeToUse.toLowerCase());
-
-    if (existing) {
-      setErrorMessage(`An account with email '${regEmail}' or Member Code '${codeToUse}' already exists.`);
+    // Check for existing account by email
+    const existingUser = users.find(u => u.email && u.email.trim().toLowerCase() === email);
+    if (existingUser) {
+      setErrorMessage(`An account with email '${email}' already exists. Please sign in or use 'Continue with Google'.`);
       return;
     }
 
     setIsSubmitting(true);
 
-    const isStaff = ['SUPER_ADMIN', 'SYSTEM_ADMIN', 'PRINCIPAL', 'LIBRARIAN', 'ASSISTANT_LIBRARIAN', 'ACCOUNTS_OFFICER'].includes(regRole);
+    // Generate safe, role-based member code
+    const rolePrefix =
+      regRole === 'STUDENT'
+        ? 'STU'
+        : regRole === 'FACULTY'
+        ? 'FAC'
+        : regRole === 'RESEARCH_SCHOLAR'
+        ? 'RES'
+        : 'MEM';
+    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const memberCode = `${rolePrefix}-${new Date().getFullYear()}-${randomSuffix}`;
+
+    // Unlimited capacity borrow limit policy enabled
+    const maxBorrowLimit = 99999;
 
     const newUser: UserProfile = {
-      id: `usr_${Date.now()}`,
-      memberCode: codeToUse,
-      name: regName.trim(),
-      email: regEmail.trim(),
+      id: `usr_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      memberCode,
+      name,
+      email,
+      phone,
+      mobileNo: phone,
       role: regRole,
       department: regDepartment,
-      designation: regDesignation || (isStaff ? 'Library Officer' : 'Academic Member'),
+      designation:
+        regRole === 'FACULTY'
+          ? 'Faculty Member'
+          : regRole === 'RESEARCH_SCHOLAR'
+          ? 'Research Scholar'
+          : regRole === 'STUDENT'
+          ? 'Student Member'
+          : 'Library Member',
       status: 'ACTIVE',
       password: regPassword,
+      authProvider: 'LOCAL',
       joinedDate: new Date().toISOString().split('T')[0],
-      expiryDate: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-      maxBorrowLimit: isStaff ? 15 : regRole === 'FACULTY' ? 10 : 5,
+      maxBorrowLimit,
       activeBorrowCount: 0,
+      currentBorrowed: 0,
       finePending: 0,
-      rfidTag: `RFID-${Math.floor(100000 + Math.random() * 900000)}`,
-      avatarUrl: regAvatarUrl || `https://images.unsplash.com/photo-${isStaff ? '1534528741775-53994a69daeb' : '1535713875002-d1d0cf377fde'}?w=150&auto=format&fit=crop&q=80`
+      assignedBranch: selectedBranch,
+      avatarUrl: regAvatarUrl || undefined,
+      rfidTag: `RFID-PK-${Math.floor(100000 + Math.random() * 900000)}`,
+      staffPowers: [], // Non-admin: strictly empty staff powers
     };
 
     setTimeout(() => {
       setIsSubmitting(false);
-      setSuccessMessage(`Account registered successfully for ${newUser.name} (${newUser.memberCode})! Logging in...`);
+      setSuccessMessage(`Account created successfully! Member Code: ${memberCode}. Entering portal...`);
       setTimeout(() => {
         onRegisterUser(newUser, selectedBranch);
-      }, 1000);
-    }, 600);
+      }, 400);
+    }, 400);
   };
 
-  // Filter OPAC books
+  /**
+   * Google OAuth Callback Handler
+   * Uses real OpenID Connect payload to link or log in user.
+   */
+  const handleGoogleSuccess = (payload: GoogleOAuthPayload) => {
+    setErrorMessage(null);
+    setSuccessMessage('Verifying Google credentials with PLiMS directory...');
+
+    try {
+      const result = processGoogleUserAuth(payload, users, selectedBranch);
+
+      if (result.isNewUser) {
+        setSuccessMessage(`Welcome to PLiMS, ${result.user.name}! Your verified Google account is now active.`);
+        setTimeout(() => {
+          onRegisterUser(result.user, selectedBranch);
+        }, 250);
+      } else {
+        if (result.isLinked && onUpdateUser) {
+          onUpdateUser(result.user.id, {
+            authProvider: 'GOOGLE',
+            googleSub: result.user.googleSub,
+            googleEmailVerified: result.user.googleEmailVerified,
+            googleAccountLinkedAt: result.user.googleAccountLinkedAt,
+            avatarUrl: result.user.avatarUrl || payload.picture,
+          });
+        }
+        setSuccessMessage(`Welcome back, ${result.user.name}! Accessing library services...`);
+        setTimeout(() => {
+          onLoginSuccess(result.user, selectedBranch, result.auditAction);
+        }, 250);
+      }
+    } catch (err: any) {
+      console.error('Error in Google authentication:', err);
+      setErrorMessage(err.message || 'Failed to authenticate with Google. Please try again.');
+    }
+  };
+
+  // Filter OPAC Books for Public Search
   const filteredOpacBooks = books.filter(b => {
     const query = opacSearchQuery.toLowerCase().trim();
     const matchesQuery =
@@ -253,687 +257,694 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   });
 
   return (
-    <div className="min-h-screen w-full bg-[#09090b] text-[#fafafa] flex flex-col justify-between p-4 md:p-8 font-sans relative overflow-x-hidden selection:bg-blue-500 selection:text-white">
-      {/* Background Dynamic Theme Layer (Supports Image, Video Loop, and Gradient) */}
+    <div className="min-h-screen w-full bg-[#080b09] text-[#fafafa] flex flex-col justify-between p-3 sm:p-6 font-sans relative overflow-x-hidden selection:bg-emerald-600 selection:text-white">
+      {/* Background Dynamic Theme Layer */}
       <BackgroundLayer config={bgConfig} />
 
-      {/* Top Header Brand & Navigation Modes */}
-      <header className="flex flex-col sm:flex-row items-center justify-between gap-4 max-w-6xl w-full mx-auto z-10 pb-4 border-b border-[#27272a]">
-        <div className="flex items-center space-x-3.5">
+      {/* Top Header Navigation */}
+      <header className="flex flex-col sm:flex-row items-center justify-between gap-3 max-w-5xl w-full mx-auto z-10 pb-3 border-b border-zinc-800/80">
+        <div className="flex items-center space-x-3">
           <img
             src={pslimsLogo}
-            alt="PSLiMS Logo"
-            className="w-12 h-12 rounded-2xl object-cover border border-emerald-500/40 shadow-lg shadow-emerald-500/20"
+            alt="PLiMS Logo"
+            className="w-12 h-12 rounded-full object-cover border-2 border-emerald-500/50 shadow-md shadow-emerald-500/20 shrink-0"
           />
           <div>
             <div className="flex items-center space-x-2">
-              <span className="font-serif text-2xl font-bold tracking-tight text-[#fafafa]">Pakistan Library Management System</span>
-              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 uppercase">
-                PLiMS v4.0
+              <span className="font-serif text-lg sm:text-xl font-bold tracking-tight text-white">PLiMS</span>
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                V4.1 PRO
               </span>
             </div>
-            <p className="text-[11px] text-[#a1a1aa]">Open Source Integrated Library Automation & Information Management Platform</p>
+            <p className="text-[11px] text-zinc-400">Pakistan Library Management System</p>
           </div>
         </div>
 
-        {/* First Page Navigation Mode Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center space-x-1.5 bg-[#121214] p-1.5 rounded-xl border border-[#27272a]">
+        {/* Header Action Buttons */}
+        <div className="flex items-center space-x-2">
+          {authMode === 'OPAC' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('PORTAL');
+                setErrorMessage(null);
+              }}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#121413] hover:bg-zinc-800 border border-zinc-700 text-white transition-all cursor-pointer shadow-sm"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Back to Login Portal</span>
+            </button>
+          ) : (
             <button
               type="button"
               onClick={() => {
                 setAuthMode('OPAC');
                 setErrorMessage(null);
               }}
-              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                authMode === 'OPAC'
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                  : 'text-[#a1a1aa] hover:text-[#fafafa]'
-              }`}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#121413] hover:bg-zinc-800 border border-zinc-700 text-zinc-300 hover:text-white transition-all cursor-pointer shadow-sm"
             >
-              <Search className="h-3.5 w-3.5" />
-              <span>Public OPAC</span>
+              <Search className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Public OPAC Catalog</span>
             </button>
+          )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('LOGIN');
-                setErrorMessage(null);
-              }}
-              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                authMode === 'LOGIN'
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                  : 'text-[#a1a1aa] hover:text-[#fafafa]'
-              }`}
+          {/* Active Branch Indicator / Selector */}
+          <div className="relative">
+            <select
+              value={selectedBranch}
+              onChange={e => setSelectedBranch(e.target.value)}
+              className="rounded-lg border border-zinc-700 bg-[#121413] px-2.5 py-1.5 text-xs text-zinc-200 focus:border-emerald-500 focus:outline-none appearance-none cursor-pointer pr-6 font-medium"
+              title="Select Library Branch"
             >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>Sign In</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMode('REGISTER');
-                setErrorMessage(null);
-              }}
-              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                authMode === 'REGISTER'
-                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/20'
-                  : 'text-[#a1a1aa] hover:text-[#fafafa]'
-              }`}
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>Register</span>
-            </button>
+              {branches.map(b => (
+                <option key={b} value={b} className="bg-[#121413] text-white">
+                  🏢 {b}
+                </option>
+              ))}
+            </select>
+            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2 text-zinc-400 text-[10px]">
+              ▼
+            </div>
           </div>
         </div>
       </header>
 
-      {/* MAIN CONTENT AREA */}
-      {authMode === 'OPAC' ? (
-        /* PUBLIC OPAC CATALOG DISPLAY ON FIRST PAGE */
-        <main className="max-w-6xl w-full mx-auto my-6 space-y-6 z-10 flex-1">
-          {/* OPAC Banner */}
-          <div className="rounded-2xl border border-blue-500/30 bg-gradient-to-r from-blue-950/40 via-[#121214] to-indigo-950/40 p-6 shadow-2xl flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="space-y-2 max-w-2xl">
-              <div className="inline-flex items-center space-x-2 rounded-full bg-blue-500/10 border border-blue-500/30 px-3 py-1 text-xs font-semibold text-blue-400">
-                <BookOpen className="h-3.5 w-3.5" />
-                <span>Online Public Access Catalog (OPAC)</span>
+      {/* Alert Messages Banner */}
+      {(errorMessage || successMessage) && (
+        <div className="max-w-4xl w-full mx-auto mt-4 z-20">
+          {errorMessage && (
+            <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-start space-x-2.5 shadow-md">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-400" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+          {successMessage && (
+            <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-start space-x-2.5 shadow-md">
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-400" />
+              <span>{successMessage}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* VIEW 1: PRIMARY AUTHENTICATION PORTAL (MATCHING EXACT USER MOCKUP IMAGE) */}
+      {/* ========================================================================= */}
+      {authMode === 'PORTAL' && (
+        <main className="max-w-4xl w-full mx-auto my-auto py-6 z-10 flex items-center justify-center">
+          <div className="w-full rounded-3xl shadow-2xl overflow-hidden border border-emerald-900/30 grid grid-cols-1 md:grid-cols-12 min-h-[540px] bg-white">
+            
+            {/* LEFT COLUMN: Deep Emerald Pakistani Brand Visuals */}
+            <div className="md:col-span-6 bg-gradient-to-b from-[#063a22] via-[#042e1b] to-[#021e11] p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden text-white">
+              {/* Subtle background glow effect */}
+              <div className="absolute -top-24 -left-24 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
+              <div className="absolute -bottom-24 -right-24 w-72 h-72 rounded-full bg-emerald-400/10 blur-3xl pointer-events-none" />
+
+              {/* Brand Header */}
+              <div className="relative z-10">
+                <div className="flex items-center space-x-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shadow-inner">
+                    <BookOpen className="w-5 h-5 text-emerald-300" />
+                  </div>
+                  <div>
+                    <h1 className="text-2xl font-black tracking-tight text-white flex items-center gap-1.5 font-sans">
+                      <span>PLiMS</span>
+                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-emerald-400/20 text-emerald-300 border border-emerald-300/30">
+                        PRO
+                      </span>
+                    </h1>
+                    <p className="text-[11px] text-emerald-200/80 font-medium">Pakistan Library Management System</p>
+                  </div>
+                </div>
+
+                {/* Motto */}
+                <div className="mt-8 space-y-1">
+                  <p className="text-lg sm:text-xl font-bold tracking-tight text-emerald-100">
+                    Empowering Libraries
+                  </p>
+                  <p className="text-lg sm:text-xl font-bold tracking-tight text-emerald-200">
+                    Enabling Knowledge
+                  </p>
+                  <p className="text-lg sm:text-xl font-bold tracking-tight text-white">
+                    Inspiring Innovation
+                  </p>
+                </div>
               </div>
-              <h1 className="text-2xl md:text-3xl font-serif text-[#fafafa]">
-                Search Physical & Digital Library Resources
-              </h1>
-              <p className="text-xs text-[#a1a1aa] leading-relaxed">
-                Browse our institutional catalog across all campus branches. Check copy availability, shelf call numbers, MARC21 bibliographic records, and place holds by logging into your account.
+
+              {/* Center Stylized Illustration: Glowing Book & Orbital Modules */}
+              <div className="relative z-10 py-6 my-auto flex flex-col items-center justify-center">
+                <div className="relative w-48 h-40 flex items-center justify-center">
+                  {/* Radiant Light Beams */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-emerald-400/20 to-transparent rounded-full blur-xl animate-pulse" />
+                  
+                  {/* Glowing Open Book Visual */}
+                  <div className="relative z-10 w-28 h-20 bg-emerald-950/80 border border-emerald-400/50 rounded-2xl p-3 shadow-2xl flex flex-col justify-between items-center text-emerald-300 transform -rotate-1">
+                    <BookOpen className="w-9 h-9 text-emerald-300 stroke-[1.8] animate-bounce duration-1000" />
+                    <div className="flex gap-1">
+                      <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      <div className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+                      <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    </div>
+                  </div>
+
+                  {/* Orbital Floating Module Badges */}
+                  <div className="absolute -top-1 -left-2 p-1.5 rounded-lg bg-emerald-800/80 border border-emerald-400/40 text-emerald-200 shadow-md transform -rotate-6" title="MARC21 & RDA Cataloguing">
+                    <Layers className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="absolute -top-1 -right-2 p-1.5 rounded-lg bg-emerald-800/80 border border-emerald-400/40 text-emerald-200 shadow-md transform rotate-6" title="RFID Circulation Desk">
+                    <CheckCircle className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="absolute -bottom-2 -left-3 p-1.5 rounded-lg bg-emerald-800/80 border border-emerald-400/40 text-emerald-200 shadow-md transform rotate-3" title="HEC Union Digital Catalog">
+                    <Cloud className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="absolute -bottom-2 -right-3 p-1.5 rounded-lg bg-emerald-800/80 border border-emerald-400/40 text-emerald-200 shadow-md transform -rotate-3" title="Member Services & Analytics">
+                    <BarChart3 className="w-3.5 h-3.5" />
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-emerald-200/70 text-center font-medium mt-2">
+                  Unified ILS for Pakistani Universities, Colleges & Schools
+                </p>
+              </div>
+
+              {/* Bottom Info */}
+              <div className="relative z-10 pt-4 border-t border-emerald-800/50 flex items-center justify-between text-[11px] text-emerald-300/80">
+                <span>Branch: {selectedBranch.split(' ')[0]}</span>
+                <span className="font-mono">HEC DL Connected</span>
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: Clean White Portal Card */}
+            <div className="md:col-span-6 bg-white p-8 sm:p-10 flex flex-col justify-between items-center text-center">
+              
+              <div className="w-full max-w-sm mx-auto my-auto space-y-6">
+                
+                {/* Shield Check Circular Badge */}
+                <div className="w-16 h-16 rounded-full bg-emerald-50 border border-emerald-100 flex items-center justify-center mx-auto text-[#095733] shadow-xs">
+                  <ShieldCheck className="w-8 h-8 stroke-[2.2]" />
+                </div>
+
+                {/* Heading & Subtitle */}
+                <div className="space-y-1">
+                  <h2 className="text-2xl sm:text-3xl font-bold text-zinc-900 tracking-tight">
+                    Welcome to PLiMS
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-500 font-medium">
+                    Secure Library Access Portal
+                  </p>
+                  <div className="w-12 h-1 bg-[#095733] rounded-full mx-auto mt-3" />
+                </div>
+
+                {/* Primary Actions: Google OAuth & Register */}
+                <div className="space-y-3.5 pt-2">
+                  
+                  {/* Primary Method 1: Continue with Google */}
+                  <div className="w-full">
+                    <GoogleLoginButton
+                      variant="emerald"
+                      text="Continue with Google"
+                      activeBranch={selectedBranch}
+                      onSuccess={handleGoogleSuccess}
+                      onError={msg => setErrorMessage(msg)}
+                      className="w-full py-3.5"
+                    />
+                  </div>
+
+                  {/* Divider */}
+                  <div className="flex items-center my-3 w-full">
+                    <div className="flex-1 border-t border-zinc-200" />
+                    <span className="px-3 text-[11px] font-bold text-zinc-400 uppercase tracking-widest">
+                      OR
+                    </span>
+                    <div className="flex-1 border-t border-zinc-200" />
+                  </div>
+
+                  {/* Primary Method 2: Register New User */}
+                  <button
+                    id="btn-portal-register"
+                    type="button"
+                    onClick={() => {
+                      setErrorMessage(null);
+                      setSuccessMessage(null);
+                      setAuthMode('REGISTER');
+                    }}
+                    className="w-full flex items-center justify-center space-x-2.5 px-5 py-3.5 rounded-xl border border-zinc-300 bg-white hover:bg-zinc-50 text-zinc-800 font-semibold text-sm transition-all shadow-xs active:scale-[0.99] cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4 text-zinc-600" />
+                    <span>Register New User</span>
+                  </button>
+                </div>
+
+                {/* Security Trust Indicator */}
+                <div className="pt-2 flex items-center justify-center space-x-1.5 text-xs text-zinc-500">
+                  <Shield className="w-4 h-4 text-[#095733] shrink-0" />
+                  <span>Your data is safe and secure with PLiMS</span>
+                </div>
+              </div>
+
+              {/* Card Footer */}
+              <div className="w-full pt-6 text-center text-[11px] text-zinc-400 space-y-0.5">
+                <p className="font-semibold text-zinc-600">PLiMS V4.1 PRO</p>
+                <p>Pakistan Library Management System</p>
+              </div>
+            </div>
+
+          </div>
+        </main>
+      )}
+
+      {/* ========================================================================= */}
+      {/* VIEW 2: NEW USER REGISTRATION WORKFLOW (STRICTLY NON-ADMIN ROLES) */}
+      {/* ========================================================================= */}
+      {authMode === 'REGISTER' && (
+        <main className="max-w-2xl w-full mx-auto my-auto py-6 z-10">
+          <div className="bg-white text-zinc-900 rounded-3xl shadow-2xl border border-zinc-200 overflow-hidden p-6 sm:p-10">
+            
+            {/* Header */}
+            <div className="flex items-start justify-between border-b border-zinc-100 pb-5 mb-6">
+              <div>
+                <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-[#095733] border border-emerald-100 text-xs font-bold mb-2">
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Library Membership Application</span>
+                </div>
+                <h2 className="text-2xl font-bold text-zinc-900 tracking-tight">Create Your PLiMS Account</h2>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Fill in your academic and contact details to register your member profile.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
+                  setAuthMode('PORTAL');
+                }}
+                className="text-zinc-400 hover:text-zinc-700 text-xs font-medium flex items-center gap-1 p-2 rounded-lg hover:bg-zinc-100 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+            </div>
+
+            {/* Fast Registration via Google */}
+            <div className="mb-6 p-4 rounded-2xl bg-zinc-50 border border-zinc-200/80">
+              <p className="text-xs font-semibold text-zinc-700 mb-2.5 text-center">
+                Fast 1-Click Academic Registration with Google:
+              </p>
+              <GoogleLoginButton
+                variant="emerald"
+                text="Register with Google"
+                activeBranch={selectedBranch}
+                onSuccess={handleGoogleSuccess}
+                onError={msg => setErrorMessage(msg)}
+                className="w-full py-3"
+              />
+            </div>
+
+            <div className="flex items-center my-5 w-full">
+              <div className="flex-1 border-t border-zinc-200" />
+              <span className="px-3 text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                Or fill the registration form
+              </span>
+              <div className="flex-1 border-t border-zinc-200" />
+            </div>
+
+            {/* Registration Form */}
+            <form onSubmit={handleRegisterSubmit} className="space-y-4 text-left">
+              
+              {/* Full Legal Name */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-700 flex items-center space-x-1.5">
+                  <User className="w-3.5 h-3.5 text-[#095733]" />
+                  <span>Full Legal Name *</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={regName}
+                  onChange={e => setRegName(e.target.value)}
+                  placeholder="e.g. Fatima Zahra or Muhammad Bilal"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733]"
+                />
+              </div>
+
+              {/* Email & Mobile Number Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-700 flex items-center space-x-1.5">
+                    <Mail className="w-3.5 h-3.5 text-[#095733]" />
+                    <span>Email Address *</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={regEmail}
+                    onChange={e => setRegEmail(e.target.value)}
+                    placeholder="name@university.edu.pk"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-700 flex items-center space-x-1.5">
+                    <Phone className="w-3.5 h-3.5 text-[#095733]" />
+                    <span>Mobile Number *</span>
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={regPhone}
+                    onChange={e => setRegPhone(e.target.value)}
+                    placeholder="+92 300 1234567"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733]"
+                  />
+                </div>
+              </div>
+
+              {/* User Type & Department Grid (NON-ADMIN ROLES ONLY) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-700 flex items-center space-x-1.5">
+                    <GraduationCap className="w-3.5 h-3.5 text-[#095733]" />
+                    <span>User Type / Academic Category *</span>
+                  </label>
+                  <select
+                    value={regRole}
+                    onChange={e => setRegRole(e.target.value as any)}
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733] cursor-pointer"
+                  >
+                    <option value="STUDENT">Student Member (Default)</option>
+                    <option value="FACULTY">Faculty / Professor</option>
+                    <option value="RESEARCH_SCHOLAR">Research Scholar / Postgrad</option>
+                    <option value="GUEST">Community Patron / Guest</option>
+                  </select>
+                  <p className="text-[10px] text-zinc-400">
+                    Administrative & Librarian accounts must be provisioned by System Admins.
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-700 flex items-center space-x-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-[#095733]" />
+                    <span>Library Branch *</span>
+                  </label>
+                  <select
+                    value={selectedBranch}
+                    onChange={e => setSelectedBranch(e.target.value)}
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733] cursor-pointer"
+                  >
+                    {branches.map(b => (
+                      <option key={b} value={b}>
+                        🏢 {b}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Academic Department */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-zinc-700">
+                  Academic Department / Faculty *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={regDepartment}
+                  onChange={e => setRegDepartment(e.target.value)}
+                  placeholder="e.g. Computer Science, Medical Sciences, Management"
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733]"
+                />
+              </div>
+
+              {/* Password & Confirm Password (USER-DEFINED, NO DEFAULTS) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-700 flex items-center space-x-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#095733]" />
+                    <span>Create Password *</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showRegPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={regPassword}
+                      onChange={e => setRegPassword(e.target.value)}
+                      placeholder="Minimum 6 characters"
+                      className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733] pr-9"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowRegPassword(!showRegPassword)}
+                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-zinc-400 hover:text-zinc-700"
+                    >
+                      {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-zinc-700 flex items-center space-x-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#095733]" />
+                    <span>Confirm Password *</span>
+                  </label>
+                  <input
+                    type={showRegPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={regConfirmPassword}
+                    onChange={e => setRegConfirmPassword(e.target.value)}
+                    placeholder="Repeat password"
+                    className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-xs text-zinc-900 placeholder-zinc-400 focus:outline-none focus:border-[#095733] focus:ring-1 focus:ring-[#095733]"
+                  />
+                </div>
+              </div>
+
+              {/* Optional Photo Attachment */}
+              <div className="pt-2">
+                <MemberPhotoUploader
+                  value={regAvatarUrl}
+                  onChange={url => setRegAvatarUrl(url)}
+                />
+              </div>
+
+              {/* Submit Buttons */}
+              <div className="pt-4 flex flex-col sm:flex-row items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full sm:flex-1 py-3 px-5 rounded-xl bg-[#095733] hover:bg-[#074729] text-white font-bold text-xs sm:text-sm transition-all shadow-md active:scale-[0.99] disabled:opacity-50 cursor-pointer flex items-center justify-center space-x-2"
+                >
+                  {isSubmitting ? (
+                    <span>Registering Account...</span>
+                  ) : (
+                    <>
+                      <span>Create Account & Access Library</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                    setAuthMode('PORTAL');
+                  }}
+                  className="w-full sm:w-auto py-3 px-4 rounded-xl border border-zinc-300 text-zinc-700 hover:bg-zinc-100 font-semibold text-xs cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+
+            </form>
+          </div>
+        </main>
+      )}
+
+      {/* ========================================================================= */}
+      {/* VIEW 3: PUBLIC OPAC BOOK SEARCH & MARC21 RECORD VIEWER                    */}
+      {/* ========================================================================= */}
+      {authMode === 'OPAC' && (
+        <main className="max-w-5xl w-full mx-auto my-6 space-y-6 z-10 flex-1">
+          {/* OPAC Banner */}
+          <div className="p-6 rounded-3xl bg-gradient-to-r from-emerald-900/40 via-zinc-900 to-zinc-900 border border-emerald-500/30 shadow-xl flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="space-y-1 text-center md:text-left">
+              <div className="flex items-center justify-center md:justify-start space-x-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-mono font-bold uppercase">
+                  Open Public Access
+                </span>
+                <span className="text-xs text-zinc-400">Union Catalog Search</span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                Public Online Catalog (OPAC)
+              </h2>
+              <p className="text-xs text-zinc-400 max-w-xl">
+                Browse, search, and inspect physical holdings across all Pakistan Library Management System branches.
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch md:items-center gap-3 shrink-0">
+            <div className="flex items-center space-x-2">
               <button
-                onClick={() => setAuthMode('LOGIN')}
-                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition-all flex items-center justify-center space-x-2 shadow-lg shadow-blue-500/20 cursor-pointer"
+                type="button"
+                onClick={() => setAuthMode('PORTAL')}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md cursor-pointer flex items-center space-x-1.5"
               >
-                <LogIn className="h-4 w-4" />
-                <span>Sign In to Reserve Books</span>
-              </button>
-              <button
-                onClick={() => setAuthMode('REGISTER')}
-                className="px-4 py-2.5 rounded-xl border border-[#27272a] bg-[#09090b] hover:bg-[#18181b] text-[#fafafa] font-semibold text-xs transition-all flex items-center justify-center space-x-2 cursor-pointer"
-              >
-                <UserPlus className="h-4 w-4 text-emerald-400" />
-                <span>New User Registration</span>
+                <LogIn className="w-4 h-4" />
+                <span>Sign In / Register</span>
               </button>
             </div>
           </div>
 
           {/* Search Controls */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 p-4 rounded-2xl border border-[#27272a] bg-[#121214]">
-            <div className="md:col-span-8 relative">
-              <Search className="absolute left-3.5 top-3 h-4 w-4 text-[#a1a1aa]" />
+          <div className="p-4 rounded-2xl bg-[#121413] border border-zinc-800 flex flex-col sm:flex-row items-center gap-3">
+            <div className="relative flex-1 w-full">
               <input
                 type="text"
                 value={opacSearchQuery}
-                onChange={(e) => setOpacSearchQuery(e.target.value)}
-                placeholder="Search by Title, Author, ISBN, Call Number, or Subject (e.g. Algorithms, Data Science)..."
-                className="w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-10 pr-4 py-2.5 text-xs text-[#fafafa] placeholder-[#a1a1aa] focus:border-blue-500 focus:outline-none"
+                onChange={e => setOpacSearchQuery(e.target.value)}
+                placeholder="Search by Title, Author, ISBN, DDC Classification, or Subject..."
+                className="w-full rounded-xl border border-zinc-700 bg-[#090b09] pl-10 pr-4 py-2.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500"
               />
+              <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-3" />
             </div>
 
-            <div className="md:col-span-4">
-              <select
-                value={opacDeptFilter}
-                onChange={(e) => setOpacDeptFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none cursor-pointer"
+            <select
+              value={opacDeptFilter}
+              onChange={e => setOpacDeptFilter(e.target.value)}
+              className="w-full sm:w-56 rounded-xl border border-zinc-700 bg-[#090b09] px-3 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+            >
+              <option value="ALL">All Departments</option>
+              <option value="Computer Science & Information Technology">Computer Science & IT</option>
+              <option value="Medical & Health Sciences">Medical & Health Sciences</option>
+              <option value="Engineering & Applied Technology">Engineering & Tech</option>
+              <option value="Business, Finance & Commerce">Business & Commerce</option>
+              <option value="Social Sciences & Humanities">Humanities & Social Sciences</option>
+            </select>
+          </div>
+
+          {/* Books List Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredOpacBooks.map(book => (
+              <div
+                key={book.id}
+                className="p-4 rounded-2xl bg-[#121413] border border-zinc-800 hover:border-emerald-500/50 transition-all flex flex-col justify-between space-y-3 group"
               >
-                <option value="ALL">All Academic Departments</option>
-                <option value="Computer Science">Computer Science</option>
-                <option value="Electronics & Communication">Electronics & Communication</option>
-                <option value="Mechanical Engineering">Mechanical Engineering</option>
-                <option value="Business & Economics">Business & Economics</option>
-                <option value="Law & Humanities">Law & Humanities</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Results Grid */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs text-[#a1a1aa] px-1">
-              <span>Showing {filteredOpacBooks.length} catalog records</span>
-              <span className="font-mono text-[10px]">Branch: All Campus Libraries</span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredOpacBooks.map((book) => {
-                const isAvailable = book.availableCopies > 0;
-                return (
-                  <div
-                    key={book.id}
-                    className="rounded-2xl border border-[#27272a] bg-[#121214] p-4 flex flex-col justify-between space-y-4 hover:border-blue-500/40 transition-all shadow-md group"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start gap-3">
-                        <img
-                          src={book.coverUrl}
-                          alt={book.title}
-                          className="w-16 h-22 object-cover rounded-lg border border-[#27272a] shrink-0 shadow-sm"
-                        />
-                        <div className="space-y-1 min-w-0 flex-1">
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#09090b] text-blue-400 border border-[#27272a] inline-block truncate max-w-full">
-                            {book.callNumber}
-                          </span>
-                          <h3 className="text-xs font-bold text-[#fafafa] group-hover:text-blue-400 transition-colors line-clamp-2">
-                            {book.title}
-                          </h3>
-                          <p className="text-[11px] text-[#a1a1aa] truncate">By {book.authors.join(', ')}</p>
-                          <p className="text-[10px] text-[#a1a1aa] font-mono">Edition: {book.edition} ({book.publisherYear})</p>
-                        </div>
-                      </div>
-
-                      {/* Subjects */}
-                      <div className="flex flex-wrap gap-1">
-                        {book.subjects.slice(0, 3).map((sub) => (
-                          <span
-                            key={sub}
-                            className="text-[9px] px-2 py-0.5 rounded-full bg-[#09090b] text-[#a1a1aa] border border-[#27272a]"
-                          >
-                            {sub}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Bottom Status & Actions */}
-                    <div className="border-t border-[#27272a] pt-3 flex items-center justify-between gap-2">
-                      <div>
-                        {isAvailable ? (
-                          <div className="flex items-center space-x-1.5 text-emerald-400 text-[11px] font-medium">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>{book.availableCopies} Copies Available</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center space-x-1.5 text-amber-400 text-[11px] font-medium">
-                            <XCircle className="h-3.5 w-3.5" />
-                            <span>All Copies Issued</span>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center space-x-2">
-                        <button
-                          onClick={() => setSelectedBookForMarc(book)}
-                          className="px-2.5 py-1.5 rounded-lg border border-[#27272a] bg-[#09090b] hover:bg-[#18181b] text-[10px] font-mono text-[#a1a1aa] hover:text-white transition-all cursor-pointer"
-                        >
-                          MARC21
-                        </button>
-                        <button
-                          onClick={() => {
-                            alert(`Please sign in or register an account to place a hold on "${book.title}".`);
-                            setAuthMode('LOGIN');
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white text-[11px] font-semibold transition-all border border-blue-500/30 cursor-pointer"
-                        >
-                          Reserve Hold
-                        </button>
-                      </div>
-                    </div>
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                      {book.callNumber}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        book.availableCopies > 0
+                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                          : 'bg-red-500/10 text-red-400 border border-red-500/30'
+                      }`}
+                    >
+                      {book.availableCopies > 0 ? `${book.availableCopies} Available` : 'All Issued'}
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </main>
-      ) : (
-        /* LOGIN / REGISTER CARDS DISPLAY */
-        <main className="max-w-5xl w-full mx-auto my-auto py-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center z-10">
-          {/* Left Column: System Info & Quick Logins */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="inline-flex items-center space-x-2 rounded-full bg-blue-500/10 border border-blue-500/30 px-3 py-1 text-xs font-semibold text-blue-400">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>{authMode === 'LOGIN' ? 'Secure Branch Authentication' : 'New Library Account Registration'}</span>
-            </div>
 
-            <h1 className="text-3xl md:text-4xl font-serif font-normal text-[#fafafa] leading-tight">
-              {authMode === 'LOGIN' ? 'Librarian & Branch Control Center' : 'Create Your Library Account'}
-            </h1>
+                  <h3 className="text-sm font-bold text-white group-hover:text-emerald-400 transition-colors line-clamp-2">
+                    {book.title}
+                  </h3>
 
-            <p className="text-sm text-[#a1a1aa] leading-relaxed">
-              {authMode === 'LOGIN'
-                ? 'Role-based authentication portal for staff, cataloguers, circulation officers, and academic members with isolated branch library dispatch capabilities.'
-                : 'Register a new staff librarian or student patron account to gain access to MARC21 cataloguing, digital assets, circulation history, and online holds.'}
-            </p>
+                  <p className="text-xs text-zinc-400">
+                    By {book.authors.join(', ')}
+                  </p>
 
-            {/* Features List */}
-            <div className="space-y-3 pt-2">
-              <div className="flex items-start space-x-3 text-xs text-[#a1a1aa]">
-                <CheckCircle2 className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
-                <span><strong className="text-[#fafafa]">Instant OPAC Access:</strong> Search physical books and digital assets without logging in.</span>
-              </div>
-              <div className="flex items-start space-x-3 text-xs text-[#a1a1aa]">
-                <CheckCircle2 className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
-                <span><strong className="text-[#fafafa]">Multi-Branch Support:</strong> Switch seamlessly between Central, Medical, Tech & Law library branches.</span>
-              </div>
-              <div className="flex items-start space-x-3 text-xs text-[#a1a1aa]">
-                <CheckCircle2 className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
-                <span><strong className="text-[#fafafa]">Staff & Student Roles:</strong> Full permissions for cataloguing, stock check, and patron loans.</span>
-              </div>
-            </div>
-
-            {/* System Security & Password Policy Note */}
-            <div className="p-4 rounded-xl border border-emerald-500/30 bg-[#00401a]/20 space-y-2.5">
-              <div className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider flex items-center space-x-2">
-                <Lock className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Account Access & Password Policy</span>
-              </div>
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                Initial system credentials are automatically provided in the fields. You can replace and update your secure password anytime from the Dashboard and it remain same and secure.
-              </p>
-            </div>
-          </div>
-
-          {/* Right Column: Interactive Login or Registration Form */}
-          <div className="lg:col-span-7">
-            <div className="rounded-2xl border border-[#27272a] bg-[#121214] p-6 md:p-8 shadow-2xl space-y-6">
-              {/* Header Tabs inside card */}
-              <div className="flex rounded-xl bg-[#09090b] p-1 border border-[#27272a]">
-                <button
-                  type="button"
-                  onClick={() => setAuthMode('LOGIN')}
-                  className={`flex-1 rounded-lg py-2.5 text-xs font-semibold flex items-center justify-center space-x-2 transition-all cursor-pointer ${
-                    authMode === 'LOGIN'
-                      ? 'bg-blue-500 text-white shadow-md shadow-blue-500/20'
-                      : 'text-[#a1a1aa] hover:text-[#fafafa]'
-                  }`}
-                >
-                  <LogIn className="h-4 w-4" />
-                  <span>Sign In to Portal</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAuthMode('REGISTER')}
-                  className={`flex-1 rounded-lg py-2.5 text-xs font-semibold flex items-center justify-center space-x-2 transition-all cursor-pointer ${
-                    authMode === 'REGISTER'
-                      ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
-                      : 'text-[#a1a1aa] hover:text-[#fafafa]'
-                  }`}
-                >
-                  <UserPlus className="h-4 w-4" />
-                  <span>Register New User</span>
-                </button>
-              </div>
-
-              {errorMessage && (
-                <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400 flex items-start space-x-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{errorMessage}</span>
+                  <div className="text-[11px] text-zinc-500 flex flex-wrap gap-2 pt-1">
+                    <span>{book.publisherName} ({book.publisherYear})</span>
+                    <span>•</span>
+                    <span>{book.department}</span>
+                  </div>
                 </div>
-              )}
 
-              {successMessage && (
-                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-400 flex items-start space-x-2">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{successMessage}</span>
-                </div>
-              )}
-
-              {authMode === 'LOGIN' ? (
-                <form onSubmit={handleLoginSubmit} className="space-y-5">
-                  {/* Login Portal Segment Toggle */}
-                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#27272a]">
-                    <span className="text-xs font-mono text-[#a1a1aa] uppercase font-bold">Select Portal Type</span>
-                    <div className="flex space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLoginType('STAFF');
-                          const staff = users.find(u => u.memberCode === 'LIB-101' || u.id === 'usr_lib1') ||
-                            users.find(u => ['LIBRARIAN', 'SUPER_ADMIN', 'ASSISTANT_LIBRARIAN', 'ACCOUNTS_OFFICER'].includes(u.role)) ||
-                            users[0];
-                          if (staff) {
-                            setUserIdInput(staff.memberCode || staff.email);
-                            setPasswordInput(staff.password || (staff.role === 'SUPER_ADMIN' ? 'admin123' : 'lib123'));
-                          }
-                          setErrorMessage(null);
-                        }}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                          loginType === 'STAFF' ? 'bg-blue-500/20 text-blue-400 border border-blue-500/40' : 'text-[#a1a1aa]'
-                        }`}
-                      >
-                        Librarian / Staff
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLoginType('STUDENT');
-                          const student = users.find(u => ['STUDENT', 'FACULTY', 'RESEARCH_SCHOLAR'].includes(u.role)) ||
-                            users.find(u => u.memberCode.startsWith('STU')) ||
-                            users[0];
-                          if (student) {
-                            setUserIdInput(student.memberCode || student.email);
-                            setPasswordInput(student.password || 'student123');
-                          }
-                          setErrorMessage(null);
-                        }}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                          loginType === 'STUDENT' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' : 'text-[#a1a1aa]'
-                        }`}
-                      >
-                        Student / Patron
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Branch Selection Dropdown */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-mono font-bold uppercase tracking-wider text-[#a1a1aa] flex items-center justify-between">
-                      <span className="flex items-center space-x-1.5">
-                        <Building2 className="h-3.5 w-3.5 text-blue-400" />
-                        <span>Select Active Library Branch</span>
-                      </span>
-                      <span className="text-[10px] text-blue-400">Branch Session</span>
-                    </label>
-                    <div className="relative">
-                      <select
-                        value={selectedBranch}
-                        onChange={(e) => setSelectedBranch(e.target.value)}
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-4 py-3 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 appearance-none cursor-pointer"
-                      >
-                        {branches.map((b) => (
-                          <option key={b} value={b} className="bg-[#121214] text-[#fafafa]">
-                            🏢 {b}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-[#a1a1aa]">
-                        ▼
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* User ID / Member Code Input */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-mono font-bold uppercase tracking-wider text-[#a1a1aa] flex items-center space-x-1.5">
-                      <User className="h-3.5 w-3.5 text-blue-400" />
-                      <span>{loginType === 'STAFF' ? 'Staff ID / Username / Email' : 'Member Code / Student ID'}</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        value={userIdInput}
-                        onChange={(e) => setUserIdInput(e.target.value)}
-                        placeholder={loginType === 'STAFF' ? 'e.g. LIB-101 or principal@aijaz-edu.org' : 'e.g. STU-2024-089'}
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-4 pr-10 py-3 text-xs text-[#fafafa] placeholder-[#a1a1aa] focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      />
-                      <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none text-[#a1a1aa]">
-                        <ShieldCheck className="h-4 w-4 text-blue-400" />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Password Input */}
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-mono font-bold uppercase tracking-wider text-[#a1a1aa] flex items-center space-x-1.5">
-                      <Lock className="h-3.5 w-3.5 text-blue-400" />
-                      <span>Account Password</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        value={passwordInput}
-                        onChange={(e) => setPasswordInput(e.target.value)}
-                        placeholder="Enter security password"
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-4 pr-10 py-3 text-xs text-[#fafafa] placeholder-[#a1a1aa] focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-[#a1a1aa] hover:text-[#fafafa]"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Options */}
-                  <div className="flex items-center justify-between text-xs text-[#a1a1aa] pt-1">
-                    <label className="flex items-center space-x-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={rememberMe}
-                        onChange={(e) => setRememberMe(e.target.checked)}
-                        className="rounded border-[#27272a] bg-[#09090b] text-blue-500 focus:ring-blue-500"
-                      />
-                      <span>Remember active branch session</span>
-                    </label>
-                    <a href="#forgot" onClick={(e) => { e.preventDefault(); alert('Reset request dispatched to system admin email.'); }} className="text-blue-400 hover:underline">
-                      Forgot Password?
-                    </a>
-                  </div>
-
-                  {/* Submit Button */}
+                <div className="pt-3 border-t border-zinc-800/80 flex items-center justify-between">
                   <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 text-white font-bold py-3.5 px-4 text-xs transition-all shadow-lg shadow-blue-500/25 flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer"
+                    type="button"
+                    onClick={() => setSelectedOpacBook(book)}
+                    className="text-xs text-emerald-400 hover:text-emerald-300 font-semibold flex items-center gap-1 cursor-pointer"
                   >
-                    {isSubmitting ? (
-                      <span>Authenticating Credentials...</span>
-                    ) : (
-                      <>
-                        <span>Authenticate & Access {selectedBranch.split(' ')[0]} Branch</span>
-                        <ArrowRight className="h-4 w-4" />
-                      </>
-                    )}
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>MARC21 Details</span>
                   </button>
-                </form>
-              ) : (
-                /* REGISTRATION FORM */
-                <form onSubmit={handleRegisterSubmit} className="space-y-4">
-                  {/* Photo Uploader */}
-                  <MemberPhotoUploader
-                    value={regAvatarUrl}
-                    onChange={setRegAvatarUrl}
-                    label="Registered Person Profile Photo / Picture"
-                  />
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Full Name */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa]">Full Name *</label>
-                      <input
-                        type="text"
-                        required
-                        value={regName}
-                        onChange={(e) => setRegName(e.target.value)}
-                        placeholder="e.g. Dr. Eleanor Vance"
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-
-                    {/* Email */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa]">Email Address *</label>
-                      <input
-                        type="email"
-                        required
-                        value={regEmail}
-                        onChange={(e) => setRegEmail(e.target.value)}
-                        placeholder="eleanor@university.edu"
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Account Role */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa]">Account Role *</label>
-                      <select
-                        value={regRole}
-                        onChange={(e) => {
-                          const newRole = e.target.value as UserRole;
-                          setRegRole(newRole);
-                          if (['STUDENT', 'FACULTY', 'RESEARCH_SCHOLAR'].includes(newRole)) {
-                            setRegDesignation(newRole === 'STUDENT' ? 'Undergraduate Student' : newRole === 'FACULTY' ? 'Associate Professor' : 'PhD Scholar');
-                          } else {
-                            setRegDesignation('Assistant Librarian');
-                          }
-                        }}
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none cursor-pointer"
-                      >
-                        <optgroup label="Librarian & Staff">
-                          <option value="LIBRARIAN">Librarian / Head Officer</option>
-                          <option value="ASSISTANT_LIBRARIAN">Assistant Librarian</option>
-                          <option value="ACCOUNTS_OFFICER">Accounts & Fines Officer</option>
-                          <option value="SUPER_ADMIN">Super Administrator</option>
-                        </optgroup>
-                        <optgroup label="Academic Members & Students">
-                          <option value="STUDENT">Student</option>
-                          <option value="FACULTY">Faculty / Professor</option>
-                          <option value="RESEARCH_SCHOLAR">Research Scholar</option>
-                        </optgroup>
-                      </select>
-                    </div>
-
-                    {/* Member ID Code */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa] flex justify-between">
-                        <span>Employee/Student ID</span>
-                        <span className="text-[10px] text-blue-400">Optional</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={regMemberCode}
-                        onChange={(e) => setRegMemberCode(e.target.value)}
-                        placeholder={regRole === 'STUDENT' ? 'e.g. STU-2026-999' : 'e.g. LIB-2026-888'}
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Department */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa]">Department</label>
-                      <input
-                        type="text"
-                        value={regDepartment}
-                        onChange={(e) => setRegDepartment(e.target.value)}
-                        placeholder="e.g. Computer Science & AI"
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-
-                    {/* Primary Branch */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa]">Primary Branch</label>
-                      <select
-                        value={selectedBranch}
-                        onChange={(e) => setSelectedBranch(e.target.value)}
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none cursor-pointer"
-                      >
-                        {branches.map(b => (
-                          <option key={b} value={b} className="bg-[#121214] text-[#fafafa]">
-                            🏢 {b}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Password */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa]">Password *</label>
-                      <input
-                        type="password"
-                        required
-                        value={regPassword}
-                        onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Minimum 6 characters"
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-
-                    {/* Confirm Password */}
-                    <div className="space-y-1">
-                      <label className="block text-[11px] font-mono font-bold uppercase text-[#a1a1aa]">Confirm Password *</label>
-                      <input
-                        type="password"
-                        required
-                        value={regConfirmPassword}
-                        onChange={(e) => setRegConfirmPassword(e.target.value)}
-                        placeholder="Re-type password"
-                        className="w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-xs text-[#fafafa] focus:border-blue-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
 
                   <button
-                    type="submit"
-                    disabled={isSubmitting}
-                    className="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold py-3.5 px-4 text-xs transition-all shadow-lg shadow-emerald-500/20 flex items-center justify-center space-x-2 disabled:opacity-50 cursor-pointer mt-2"
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('PORTAL');
+                      setSuccessMessage(`To reserve "${book.title}", please authenticate via Google or register!`);
+                    }}
+                    className="text-xs bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
                   >
-                    {isSubmitting ? (
-                      <span>Registering New User Account...</span>
-                    ) : (
-                      <>
-                        <UserPlus className="h-4 w-4" />
-                        <span>Create Account & Log In</span>
-                      </>
-                    )}
+                    Reserve Hold
                   </button>
-                </form>
-              )}
-
-              {/* Security Note */}
-              <div className="border-t border-[#27272a] pt-4 text-center text-[11px] text-[#a1a1aa]">
-                <span>PSLiMS v4.0 Security Protocol • Encrypted MARC21 Database Node Connection</span>
+                </div>
               </div>
-            </div>
+            ))}
           </div>
+
+          {filteredOpacBooks.length === 0 && (
+            <div className="p-12 rounded-3xl bg-[#121413] border border-zinc-800 text-center space-y-2">
+              <Search className="w-8 h-8 text-zinc-600 mx-auto" />
+              <p className="text-sm font-bold text-zinc-300">No matching books found</p>
+              <p className="text-xs text-zinc-500">Try adjusting your search query or department filter.</p>
+            </div>
+          )}
         </main>
       )}
 
-      {/* MARC21 Modal for OPAC */}
-      {selectedBookForMarc && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#121214] border border-[#27272a] rounded-2xl max-w-xl w-full p-6 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#27272a] pb-3">
-              <div className="flex items-center space-x-2">
-                <FileText className="h-4 w-4 text-blue-400" />
-                <span className="font-bold text-[#fafafa]">MARC21 Bibliographic Format Record</span>
+      {/* MARC21 Modal for OPAC Records */}
+      {selectedOpacBook && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="w-full max-w-xl rounded-3xl border border-zinc-800 bg-[#121413] p-6 shadow-2xl space-y-4 text-white relative">
+            <div className="flex items-start justify-between border-b border-zinc-800 pb-3">
+              <div>
+                <span className="text-[10px] font-mono uppercase text-emerald-400">Bibliographic Record</span>
+                <h3 className="text-base font-bold text-white">{selectedOpacBook.title}</h3>
               </div>
               <button
-                onClick={() => setSelectedBookForMarc(null)}
-                className="text-[#a1a1aa] hover:text-white font-bold"
+                onClick={() => setSelectedOpacBook(null)}
+                className="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-zinc-800 text-sm cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="font-mono bg-[#09090b] p-4 rounded-xl border border-[#27272a] space-y-2 text-[11px] text-[#fafafa] max-h-80 overflow-y-auto">
-              <div><span className="text-blue-400 font-bold">LDR</span> 00000cam a22000004a 4500</div>
-              <div><span className="text-blue-400 font-bold">001</span> {selectedBookForMarc.id}</div>
-              <div><span className="text-blue-400 font-bold">020</span> _a {selectedBookForMarc.isbn}</div>
-              <div><span className="text-blue-400 font-bold">050</span> _a {selectedBookForMarc.callNumber}</div>
-              <div><span className="text-blue-400 font-bold">100</span> 1_ _a {selectedBookForMarc.authors[0]}</div>
-              <div><span className="text-blue-400 font-bold">245</span> 10 _a {selectedBookForMarc.title} / _c {selectedBookForMarc.authors.join(', ')}</div>
-              <div><span className="text-blue-400 font-bold">250</span> _a {selectedBookForMarc.edition}</div>
-              <div><span className="text-blue-400 font-bold">260</span> _a {selectedBookForMarc.publisherLocation} : _b {selectedBookForMarc.publisherName}, _c {selectedBookForMarc.publisherYear}</div>
-              <div><span className="text-blue-400 font-bold">300</span> _a {selectedBookForMarc.pageCount} p. : _b ill. ; _c 24 cm.</div>
-              {selectedBookForMarc.subjects.map((sub, i) => (
-                <div key={i}><span className="text-blue-400 font-bold">650</span> _0 _a {sub}</div>
-              ))}
-              <div><span className="text-blue-400 font-bold">852</span> _a Campus Library _b {selectedBookForMarc.shelfLocation}</div>
+            <div className="space-y-3 text-xs text-zinc-300 max-h-96 overflow-y-auto pr-1">
+              <div className="grid grid-cols-2 gap-2 p-3 rounded-xl bg-zinc-900 border border-zinc-800">
+                <div><strong className="text-zinc-400">Authors:</strong> {selectedOpacBook.authors.join(', ')}</div>
+                <div><strong className="text-zinc-400">ISBN:</strong> {selectedOpacBook.isbn}</div>
+                <div><strong className="text-zinc-400">Call Number:</strong> {selectedOpacBook.callNumber}</div>
+                <div><strong className="text-zinc-400">Shelf Location:</strong> {selectedOpacBook.shelfLocation}</div>
+                <div><strong className="text-zinc-400">Total Copies:</strong> {selectedOpacBook.totalCopies}</div>
+                <div><strong className="text-zinc-400">Available:</strong> {selectedOpacBook.availableCopies}</div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-zinc-900 border border-zinc-800 font-mono text-[11px] space-y-1">
+                <p className="text-emerald-400 font-bold mb-1">MARC21 Standard Fields:</p>
+                <p>020 ## $a {selectedOpacBook.isbn}</p>
+                <p>082 04 $a {selectedOpacBook.callNumber.split(' ')[0]}</p>
+                <p>100 1# $a {selectedOpacBook.authors[0]}</p>
+                <p>245 10 $a {selectedOpacBook.title}</p>
+                <p>260 ## $a {selectedOpacBook.publisherLocation} $b {selectedOpacBook.publisherName} $c {selectedOpacBook.publisherYear}</p>
+                <p>300 ## $a {selectedOpacBook.pageCount} p.</p>
+                <p>650 #0 $a {selectedOpacBook.subjects.join(' $a ')}</p>
+              </div>
             </div>
 
-            <div className="flex justify-end">
+            <div className="pt-2 flex justify-end">
               <button
-                onClick={() => setSelectedBookForMarc(null)}
-                className="px-4 py-2 rounded-xl bg-blue-600 text-white font-semibold text-xs cursor-pointer"
+                type="button"
+                onClick={() => setSelectedOpacBook(null)}
+                className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-semibold"
               >
-                Close Record
+                Close
               </button>
             </div>
           </div>
@@ -941,32 +952,35 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       )}
 
       {/* Footer */}
-      <footer className="max-w-6xl w-full mx-auto flex flex-col sm:flex-row items-center justify-between text-[11px] text-[#a1a1aa] pt-4 border-t border-[#27272a] z-10 gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span>© 2026 PSLiMS v4.0 • Created and Copyrighted by <span className="text-white font-semibold">Mr. Aijaz Akhter Ahmedani</span> and <span className="text-white font-semibold">Sara Khan</span></span>
-          <button
-            onClick={() => setIsLicenseModalOpen(true)}
-            className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-semibold cursor-pointer transition-all"
-          >
-            <Scale className="h-3 w-3" />
-            <span>Open Source License (MIT)</span>
-          </button>
+      <footer className="max-w-5xl w-full mx-auto mt-6 pt-4 border-t border-zinc-800/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-zinc-500 z-10">
+        <div className="flex items-center space-x-2">
+          <span>Pakistan Library Management System (PLiMS V4.1 PRO)</span>
+          <span>•</span>
+          <span>ISO 27001 & HEC Compliant</span>
         </div>
-        <div className="flex items-center space-x-4">
-          <span className="text-emerald-400">● PSLiMS Database Online</span>
-          <span>System Status: 100% Operational</span>
+
+        <div className="flex items-center space-x-3">
+          <button
+            type="button"
+            onClick={() => setShowLicenseModal(true)}
+            className="hover:text-zinc-300 transition-colors cursor-pointer"
+          >
+            Software License & Terms
+          </button>
+          <span>•</span>
+          <span className="text-emerald-400 flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            Portal Online
+          </span>
         </div>
       </footer>
 
-      {/* License Modal */}
-      <LicenseModal
-        isOpen={isLicenseModalOpen}
-        onClose={() => setIsLicenseModalOpen(false)}
-      />
+      {/* Software License Modal */}
+      <LicenseModal isOpen={showLicenseModal} onClose={() => setShowLicenseModal(false)} />
 
-      {/* Floating Digital Librarian AI Assistant on Login / OPAC Landing Page */}
+      {/* Floating Digital Librarian Chatbot Assistant */}
       <DigitalLibrarianChatbot
-        mode="FLOATING"
+        currentUser={users[0] || undefined}
         books={books}
         users={users}
         branches={branches}

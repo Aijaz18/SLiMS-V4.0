@@ -189,7 +189,9 @@ export const initialBooks: BookRecord[] = [
     format: 'HARDCOVER',
     accessionNumber: 'ACC-88001',
     copyNo: 'C.1',
-    copyNumber: 'C.1'
+    copyNumber: 'C.1',
+    description: 'The definitive introduction to the modern study of computer algorithms, covering asymptotic analysis, dynamic programming, greedy algorithms, and graph algorithms.',
+    generalNotes: 'Reference shelf holding. Includes bibliographical references, exercises, and mathematical appendix.'
   },
   {
     id: 'bk_002',
@@ -211,7 +213,9 @@ export const initialBooks: BookRecord[] = [
     format: 'PAPERBACK',
     accessionNumber: 'ACC-88003',
     copyNo: 'C.1',
-    copyNumber: 'C.1'
+    copyNumber: 'C.1',
+    description: 'The classic guide to ANSI standard C by its original designers, essential for systems programmers and low-level software architects.',
+    generalNotes: 'Preserved copy. First edition reprint with ANSI C reference manual appendix.'
   },
   {
     id: 'bk_003',

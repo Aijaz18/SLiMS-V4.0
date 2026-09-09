@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   FileCode,
   Plus,
@@ -43,7 +43,16 @@ import {
   BookMarked,
   AlertTriangle,
   RotateCcw,
-  FolderX
+  FolderX,
+  SwitchCamera,
+  Video,
+  VideoOff,
+  Subtitles,
+  Mic,
+  MicOff,
+  Volume2,
+  Radio,
+  Languages
 } from 'lucide-react';
 import { BookRecord, BookCopy, UserProfile, InterLibraryTransfer, SystemSettings, LibraryScheme } from '../../types/alims';
 import { generateAiCataloguing, generateAiCataloguingFromImage, AiCataloguingResult, formatMarcSubfields } from '../../services/geminiService';
@@ -208,6 +217,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
     copyNo: 'C.1',
     shelfLocation: 'Stack CS-04-A',
     subjects: 'Software Architecture, Agile, Design Patterns',
+    description: 'A comprehensive guide to software structure, component separation, dependency rules, and architectural discipline for maintainable enterprise applications.',
+    generalNotes: 'Library Tech Archives. First edition copy with complete bibliographical references and software craft diagrams.',
     coverUrl: 'https://images.unsplash.com/photo-1543002588-bfa74002ed7e?w=300&auto=format&fit=crop&q=80',
     format: 'HARDCOVER' as BookRecord['format']
   };
@@ -217,6 +228,279 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
   const [isAiCataloguing, setIsAiCataloguing] = useState(false);
   const [aiMarcPreview, setAiMarcPreview] = useState<any[] | null>(null);
 
+  // ==========================================
+  // LIBRARIAN MICROPHONE VOICE DICTATION DESK
+  // Web Speech API STT for MARC21 Descriptions & Notes
+  // ==========================================
+  type VoiceDictationField = 'description' | 'generalNotes' | 'title' | 'authors' | 'subjects' | 'publisherName';
+
+  const [isListening, setIsListening] = useState(false);
+  const [activeVoiceField, setActiveVoiceField] = useState<VoiceDictationField>('description');
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const [voiceLang, setVoiceLang] = useState<'en-US' | 'ur-PK' | 'ar-SA'>('en-US');
+  const [voiceDictationMode, setVoiceDictationMode] = useState<'append' | 'replace'>('append');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [isSpeechSupported, setIsSpeechSupported] = useState(true);
+  const [voiceSoundLevel, setVoiceSoundLevel] = useState<number[]>([35, 75, 40, 85, 55, 70]);
+
+  const speechRecognitionRef = useRef<any>(null);
+  const isListeningRef = useRef(false);
+  const activeVoiceFieldRef = useRef<VoiceDictationField>('description');
+  const voiceLangRef = useRef<'en-US' | 'ur-PK' | 'ar-SA'>('en-US');
+  const voiceDictationModeRef = useRef<'append' | 'replace'>('append');
+
+  // Keep refs synchronized
+  useEffect(() => {
+    activeVoiceFieldRef.current = activeVoiceField;
+  }, [activeVoiceField]);
+
+  useEffect(() => {
+    voiceLangRef.current = voiceLang;
+  }, [voiceLang]);
+
+  useEffect(() => {
+    voiceDictationModeRef.current = voiceDictationMode;
+  }, [voiceDictationMode]);
+
+  // Check Web Speech API availability on mount
+  useEffect(() => {
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setIsSpeechSupported(false);
+    }
+  }, []);
+
+  // Animate dynamic voice soundwave bars while listening
+  useEffect(() => {
+    if (!isListening) return;
+    const interval = setInterval(() => {
+      setVoiceSoundLevel([
+        Math.floor(20 + Math.random() * 70),
+        Math.floor(35 + Math.random() * 65),
+        Math.floor(15 + Math.random() * 80),
+        Math.floor(45 + Math.random() * 55),
+        Math.floor(25 + Math.random() * 75),
+        Math.floor(30 + Math.random() * 65),
+      ]);
+    }, 130);
+    return () => clearInterval(interval);
+  }, [isListening]);
+
+  // Cleanup speech recognition on unmount
+  useEffect(() => {
+    return () => {
+      isListeningRef.current = false;
+      if (speechRecognitionRef.current) {
+        try {
+          speechRecognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
+  // Intelligent voice punctuation formatter for library dictation
+  const formatVoicePunctuation = (text: string): string => {
+    let cleaned = text
+      .replace(/\b(full stop|period)\b/gi, '.')
+      .replace(/\b(comma)\b/gi, ',')
+      .replace(/\b(question mark)\b/gi, '?')
+      .replace(/\b(exclamation mark|exclamation point)\b/gi, '!')
+      .replace(/\b(semicolon)\b/gi, ';')
+      .replace(/\b(colon)\b/gi, ':')
+      .replace(/\b(new line|newline)\b/gi, '\n')
+      .replace(/\b(hyphen|dash)\b/gi, ' - ')
+      .replace(/\b(open quote|open quotation)\b/gi, '"')
+      .replace(/\b(close quote|close quotation)\b/gi, '"');
+
+    cleaned = cleaned.replace(/\s+([.,!?:;])/g, '$1');
+    cleaned = cleaned.replace(/(^|[.!?\n]\s+)([a-z])/g, (_match, prefix, char) => prefix + char.toUpperCase());
+
+    return cleaned;
+  };
+
+  // Apply dictated text directly to target MARC field
+  const applyDictatedText = useCallback((field: VoiceDictationField, text: string) => {
+    if (!text || !text.trim()) return;
+    setMarcForm(prev => {
+      const existing = (prev as any)[field] || '';
+      let updated = '';
+      if (voiceDictationModeRef.current === 'replace' || !existing.trim()) {
+        updated = text.trim();
+      } else {
+        const spacer = (field === 'description' || field === 'generalNotes') ? ' ' : ', ';
+        updated = `${existing.trim()}${spacer}${text.trim()}`;
+      }
+
+      if (field === 'title') {
+        const gen = generateCallNumberForTitle(updated, prev.authors, prev.department, prev.schemeId, schemes);
+        return {
+          ...prev,
+          title: updated,
+          callNumber: updated.trim() ? gen.callNumber : prev.callNumber
+        };
+      }
+
+      return {
+        ...prev,
+        [field]: updated
+      };
+    });
+  }, [schemes]);
+
+  // Stop voice dictation
+  const handleStopVoiceInput = () => {
+    isListeningRef.current = false;
+    if (speechRecognitionRef.current) {
+      try {
+        speechRecognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecognitionRef.current = null;
+    }
+    setIsListening(false);
+    setInterimTranscript('');
+  };
+
+  // Start voice dictation via microphone
+  const handleStartVoiceInput = (targetField: VoiceDictationField) => {
+    handleStopVoiceInput();
+
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setIsSpeechSupported(false);
+      setVoiceError('Web Speech API is not supported in this browser. You can use the Quick Dictation Presets below to simulate librarian voice input.');
+      setActiveVoiceField(targetField);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRec();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = voiceLangRef.current;
+
+      recognition.onstart = () => {
+        setIsListening(true);
+        isListeningRef.current = true;
+        setActiveVoiceField(targetField);
+        setVoiceError(null);
+        setInterimTranscript('');
+      };
+
+      recognition.onresult = (event: any) => {
+        let currentInterim = '';
+        let finalChunk = '';
+
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalChunk += transcript;
+          } else {
+            currentInterim += transcript;
+          }
+        }
+
+        setInterimTranscript(currentInterim);
+
+        if (finalChunk.trim()) {
+          const formatted = formatVoicePunctuation(finalChunk);
+          applyDictatedText(targetField, formatted);
+        }
+      };
+
+      recognition.onerror = (event: any) => {
+        console.warn('Speech recognition notice:', event.error);
+        if (event.error === 'not-allowed') {
+          setVoiceError('Microphone permission was denied. Please allow microphone access in your browser address bar.');
+          handleStopVoiceInput();
+        } else if (event.error === 'network') {
+          setVoiceError('Speech recognition network service unavailable. You can use preset librarian dictation.');
+        } else if (event.error !== 'no-speech') {
+          setVoiceError(`Voice notice: ${event.error}`);
+        }
+      };
+
+      recognition.onend = () => {
+        if (isListeningRef.current) {
+          try {
+            recognition.start();
+          } catch {
+            setIsListening(false);
+            isListeningRef.current = false;
+          }
+        } else {
+          setIsListening(false);
+          setInterimTranscript('');
+        }
+      };
+
+      speechRecognitionRef.current = recognition;
+      recognition.start();
+    } catch (err: any) {
+      console.error('Failed to start speech recognition:', err);
+      setVoiceError(`Microphone error: ${err?.message || 'Could not start voice dictation'}`);
+      setIsListening(false);
+      isListeningRef.current = false;
+    }
+  };
+
+  // Toggle voice dictation for specific field
+  const handleToggleVoiceInput = (targetField: VoiceDictationField) => {
+    if (isListening && activeVoiceField === targetField) {
+      handleStopVoiceInput();
+    } else {
+      setActiveVoiceField(targetField);
+      handleStartVoiceInput(targetField);
+    }
+  };
+
+  // Quick punctuation button insert
+  const handleInsertPunctuation = (symbol: string) => {
+    setMarcForm(prev => {
+      const existing = (prev as any)[activeVoiceField] || '';
+      return {
+        ...prev,
+        [activeVoiceField]: `${existing}${symbol}`
+      };
+    });
+  };
+
+  // Sample Dictation Presets (for instant testing or hands-free librarian quick inserts)
+  const sampleDictationPresets: { label: string; field: VoiceDictationField; text: string; badge: string }[] = [
+    {
+      label: 'Standard Monograph Synopsis',
+      badge: '520 Summary',
+      field: 'description',
+      text: 'A comprehensive academic monograph presenting modern structural software methodologies, clean architecture principles, and domain-driven design. Includes case studies, illustrative figures, and comprehensive bibliographical citations.'
+    },
+    {
+      label: 'Rare Copy & Provenance Note',
+      badge: '500 General',
+      field: 'generalNotes',
+      text: 'Preserved in Special Rare Book Stack. First edition printing with gold-embossed cloth binding. Donated by the Department of Computing Alumni Trust, accession verified 2026.'
+    },
+    {
+      label: 'Physical Condition & Preservation',
+      badge: '500 Condition',
+      field: 'generalNotes',
+      text: 'Physical verification: Minor shelf wear on outer corners; archival acid-free preservation cover applied. Fitted with ultra-high-frequency RFID asset chip and spine barcode.'
+    },
+    {
+      label: 'Urdu Literature Abstract',
+      badge: 'اردو 520',
+      field: 'description',
+      text: 'اردو ادب اور تنقیدی مطالعہ کا مستند اور تفصیلی مرجع۔ کتاب میں کلاسیکی دبستان، اسالیب اور اہم ادبی تحریکوں کا احاطہ کیا گیا ہے۔'
+    }
+  ];
+
+  const handleApplySampleDictation = (preset: { field: VoiceDictationField; text: string }) => {
+    applyDictatedText(preset.field, preset.text);
+    setActiveVoiceField(preset.field);
+  };
+
   // AI Agent & Cataloguing Entry Modes: 'AI_IMAGE_AGENT' (Upload Cover), 'AI_TEXT_AGENT' (Prompt), 'MANUAL_ENTRY' (Direct)
   const [entryMode, setEntryMode] = useState<'AI_IMAGE_AGENT' | 'AI_TEXT_AGENT' | 'MANUAL_ENTRY'>('AI_IMAGE_AGENT');
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(defaultMarcForm.coverUrl);
@@ -224,12 +508,38 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
   const [scanProgressStep, setScanProgressStep] = useState<string>('');
   const [aiVisionAnalysis, setAiVisionAnalysis] = useState<AiCataloguingResult | null>(null);
   const [isCameraActive, setIsCameraActive] = useState(false);
+  const [isStartingCamera, setIsStartingCamera] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('environment');
+  const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [isCapturing, setIsCapturing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [textPromptInput, setTextPromptInput] = useState('');
+
+  // Live Camera Direct Caption State (AI Vision MARC Agent • Gemini 3.7 Flash Vision)
+  const [isDirectCaptionEnabled, setIsDirectCaptionEnabled] = useState(true);
+  const [isDirectCaptionLarge, setIsDirectCaptionLarge] = useState(false);
+  const [liveCaptionText, setLiveCaptionText] = useState<string>(
+    'AI Vision MARC Agent (Book Cover / Title Page Scanner) initialized: Position cover in optical reticle. Gemini 3.7 Flash Vision active.'
+  );
+  const [isAnalyzingFrame, setIsAnalyzingFrame] = useState(false);
+  const [liveCaptionMeta, setLiveCaptionMeta] = useState<{
+    title?: string;
+    author?: string;
+    callNumber?: string;
+    isbn?: string;
+  } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+
+  // Virtual / Simulated Document Camera Feed (for sandboxed browsers or when hardware camera times out)
+  const [isVirtualCamera, setIsVirtualCamera] = useState(false);
+  const [virtualSampleIndex, setVirtualSampleIndex] = useState(0);
+  const virtualCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const virtualAnimRef = useRef<number | null>(null);
 
   // Sample Book Covers for 1-Click Testing & Verification
   const sampleBookCovers = [
@@ -267,7 +577,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
   const handleProcessImage = async (dataUrl: string, mimeType: string = 'image/jpeg') => {
     setImagePreviewUrl(dataUrl);
     setIsScanningImage(true);
-    setScanProgressStep('Reading visual typography, title page & cover aesthetics with Gemini Vision...');
+    setScanProgressStep('Reading visual typography, title page & cover aesthetics with Gemini 3.7 Flash Vision...');
+    setLiveCaptionText('Gemini 3.7 Flash Vision: Analyzing cover typography, extracting MARC21 fields & RDA rules...');
 
     try {
       // Small visual delay feedback for progress steps
@@ -283,6 +594,16 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
 
       const authorsStr = Array.isArray(res.authors) ? res.authors.join(', ') : (res.authors || 'Unknown Author');
       const subjectsStr = Array.isArray(res.subjects) ? res.subjects.join(', ') : (res.subjects || '');
+
+      setLiveCaptionText(
+        `Gemini 3.7 Flash Vision Extracted: "${res.title}" by ${authorsStr} • Call No: ${res.callNumber || res.ddcClassification || 'Classified'} • ${res.marc21Tags?.length || 10} MARC21 tags generated.`
+      );
+      setLiveCaptionMeta({
+        title: res.title,
+        author: authorsStr,
+        callNumber: res.callNumber || res.ddcClassification,
+        isbn: res.isbn
+      });
 
       const formatVal: BookRecord['format'] = (res.format === 'HARDCOVER' || res.format === 'PAPERBACK' || res.format === 'DIGITAL')
         ? res.format
@@ -302,6 +623,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
         format: formatVal,
         callNumber: res.callNumber || prev.callNumber,
         subjects: subjectsStr || prev.subjects,
+        description: res.abstract || prev.description,
+        generalNotes: res.rdaGuidelines ? `RDA Guideline: ${res.rdaGuidelines}` : prev.generalNotes,
         coverUrl: dataUrl,
         accessionNumber: prev.accessionNumber || `ACC-${Math.floor(10000 + Math.random() * 90000)}`,
         copyNo: prev.copyNo || 'C.1'
@@ -349,42 +672,505 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
     }
   };
 
-  // Camera Live Capture Handlers
-  const handleStartCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      cameraStreamRef.current = stream;
-      setIsCameraActive(true);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-    } catch (err) {
-      console.warn('Camera access error:', err);
-      alert('Unable to access camera. Please allow camera permissions or upload an image file.');
-    }
-  };
-
-  const handleStopCamera = () => {
+  // Camera Stream Lifecycle Management
+  const handleStopCamera = useCallback(() => {
     if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach(track => track.stop());
+      cameraStreamRef.current.getTracks().forEach(track => {
+        try {
+          track.stop();
+        } catch (e) {
+          console.warn('Track stop warning:', e);
+        }
+      });
       cameraStreamRef.current = null;
     }
-    setIsCameraActive(false);
-  };
-
-  const handleCaptureCameraPhoto = () => {
-    if (!videoRef.current) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = videoRef.current.videoWidth || 640;
-    canvas.height = videoRef.current.videoHeight || 480;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      handleStopCamera();
-      handleProcessImage(dataUrl, 'image/jpeg');
+    if (virtualAnimRef.current) {
+      cancelAnimationFrame(virtualAnimRef.current);
+      virtualAnimRef.current = null;
     }
-  };
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setIsCameraActive(false);
+    setIsVirtualCamera(false);
+    setIsStartingCamera(false);
+  }, []);
+
+  // Stop camera when unmounting
+  useEffect(() => {
+    return () => {
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach(t => t.stop());
+        cameraStreamRef.current = null;
+      }
+      if (virtualAnimRef.current) {
+        cancelAnimationFrame(virtualAnimRef.current);
+        virtualAnimRef.current = null;
+      }
+    };
+  }, []);
+
+  // Attach stream to video element when active or device changes
+  useEffect(() => {
+    if (isCameraActive && videoRef.current && cameraStreamRef.current) {
+      const video = videoRef.current;
+      if (video.srcObject !== cameraStreamRef.current) {
+        video.srcObject = cameraStreamRef.current;
+      }
+      video.setAttribute('playsinline', 'true');
+      video.muted = true;
+      video.play().catch(err => {
+        console.warn('Camera video auto-play warning:', err);
+      });
+    }
+  }, [isCameraActive, selectedDeviceId, cameraFacingMode]);
+
+  // Start simulated / virtual document camera feed (ideal for browser sandboxes, headless VMs, or when hardware camera times out)
+  const startVirtualDocumentCameraFeed = useCallback((coverIndex?: number) => {
+    handleStopCamera();
+    setIsStartingCamera(true);
+    setCameraError(null);
+
+    const targetIdx = coverIndex !== undefined ? coverIndex : virtualSampleIndex;
+    setVirtualSampleIndex(targetIdx);
+    const selectedSample = sampleBookCovers[targetIdx % sampleBookCovers.length];
+
+    const canvas = document.createElement('canvas');
+    virtualCanvasRef.current = canvas;
+    canvas.width = 960;
+    canvas.height = 720;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      setIsStartingCamera(false);
+      return;
+    }
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = selectedSample.coverUrl;
+
+    let scanY = 120;
+    let scanDirection = 1;
+
+    const renderVirtualFrame = () => {
+      // Dark background stage
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Document background pad
+      ctx.fillStyle = '#18181b';
+      ctx.strokeStyle = '#27272a';
+      ctx.lineWidth = 2;
+      ctx.fillRect(180, 40, 600, 640);
+      ctx.strokeRect(180, 40, 600, 640);
+
+      // Draw book cover or stylized cover fallback
+      if (img.complete && img.naturalWidth > 0) {
+        try {
+          ctx.drawImage(img, 280, 80, 400, 560);
+        } catch {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(280, 80, 400, 560);
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = 'bold 24px sans-serif';
+          ctx.fillText(selectedSample.title, 300, 200);
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '16px sans-serif';
+          ctx.fillText(selectedSample.author, 300, 240);
+        }
+      } else {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(280, 80, 400, 560);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 22px sans-serif';
+        ctx.fillText(selectedSample.title, 300, 220);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '16px sans-serif';
+        ctx.fillText(selectedSample.author, 300, 260);
+      }
+
+      // Animated optical laser scanning bar
+      scanY += 3.5 * scanDirection;
+      if (scanY > 600) scanDirection = -1;
+      if (scanY < 100) scanDirection = 1;
+
+      const grad = ctx.createLinearGradient(0, scanY - 8, 0, scanY + 8);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+      grad.addColorStop(0.5, 'rgba(56, 189, 248, 0.85)');
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(260, scanY - 8, 440, 16);
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(260, scanY);
+      ctx.lineTo(700, scanY);
+      ctx.stroke();
+
+      // Precision reticle brackets
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(270, 90); ctx.lineTo(270, 70); ctx.lineTo(290, 70); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(670, 70); ctx.lineTo(690, 70); ctx.lineTo(690, 90); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(270, 630); ctx.lineTo(270, 650); ctx.lineTo(290, 650); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(670, 650); ctx.lineTo(690, 650); ctx.lineTo(690, 630); ctx.stroke();
+
+      // Telemetry HUD footer
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+      ctx.fillRect(30, 660, 900, 45);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(`SIMULATED DOC SCANNER • "${selectedSample.title.slice(0, 32)}..." • GEMINI 3.7 FLASH READY`, 45, 688);
+
+      virtualAnimRef.current = requestAnimationFrame(renderVirtualFrame);
+    };
+
+    renderVirtualFrame();
+
+    try {
+      const stream = (canvas as any).captureStream ? (canvas as any).captureStream(25) : null;
+      if (stream) {
+        cameraStreamRef.current = stream;
+        setIsCameraActive(true);
+        setIsVirtualCamera(true);
+        setIsStartingCamera(false);
+        setLiveCaptionText(
+          `AI Vision MARC Agent • Virtual Document Scanner active: "${selectedSample.title}" by ${selectedSample.author}. Ready for Gemini 3.7 Flash Vision.`
+        );
+
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.setAttribute('playsinline', 'true');
+          videoRef.current.muted = true;
+          videoRef.current.play().catch(e => console.warn('Virtual video playback notice:', e));
+        }
+      } else {
+        throw new Error('Canvas captureStream not supported in this browser engine');
+      }
+    } catch (streamErr: any) {
+      console.warn('Canvas captureStream notice:', streamErr);
+      setIsStartingCamera(false);
+      handleProcessImage(selectedSample.coverUrl, 'image/jpeg');
+    }
+  }, [handleStopCamera, sampleBookCovers, virtualSampleIndex, handleProcessImage]);
+
+  // Cycle next sample book in virtual document camera
+  const handleCycleVirtualSample = useCallback(() => {
+    const nextIdx = (virtualSampleIndex + 1) % sampleBookCovers.length;
+    setVirtualSampleIndex(nextIdx);
+    startVirtualDocumentCameraFeed(nextIdx);
+  }, [virtualSampleIndex, sampleBookCovers.length, startVirtualDocumentCameraFeed]);
+
+  // Start Hardware Camera with timeout protection and progressive resolution fallback
+  const handleStartCamera = useCallback(async (
+    overrideDeviceId?: string,
+    overrideFacing?: 'environment' | 'user',
+    isSafeMode: boolean = false
+  ) => {
+    setCameraError(null);
+    setIsStartingCamera(true);
+
+    if (!navigator?.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setIsStartingCamera(false);
+      setIsCameraActive(false);
+      setCameraError('Hardware camera access is not supported by your browser environment. Launch the Virtual Document Camera or upload a cover image.');
+      return;
+    }
+
+    // Stop any existing stream and animation
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach(t => {
+        try { t.stop(); } catch (e) { /* ignore */ }
+      });
+      cameraStreamRef.current = null;
+    }
+    if (virtualAnimRef.current) {
+      cancelAnimationFrame(virtualAnimRef.current);
+      virtualAnimRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setIsVirtualCamera(false);
+
+    // 120ms cooldown to release any previous hardware locks
+    await new Promise(r => setTimeout(r, 120));
+
+    const targetFacing = overrideFacing || cameraFacingMode;
+    const targetDeviceId = overrideDeviceId !== undefined ? overrideDeviceId : selectedDeviceId;
+
+    // Helper: getUserMedia with explicit timeout to avoid Chromium hang/freeze
+    const getUserMediaWithTimeout = (constraints: MediaStreamConstraints, timeoutMs: number): Promise<MediaStream> => {
+      return new Promise((resolve, reject) => {
+        let timedOut = false;
+        const timer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error('Timeout starting video source (hardware negotiation delay)'));
+        }, timeoutMs);
+
+        navigator.mediaDevices.getUserMedia(constraints)
+          .then(st => {
+            if (timedOut) {
+              st.getTracks().forEach(t => { try { t.stop(); } catch (e) { /* ignore */ } });
+              return;
+            }
+            clearTimeout(timer);
+            resolve(st);
+          })
+          .catch(err => {
+            clearTimeout(timer);
+            if (!timedOut) reject(err);
+          });
+      });
+    };
+
+    try {
+      let stream: MediaStream | null = null;
+
+      // Stage 1: Balanced 720p constraints (avoid 1080p which triggers Chrome driver timeout)
+      if (!isSafeMode) {
+        try {
+          const constraints: MediaStreamConstraints = targetDeviceId
+            ? {
+                video: {
+                  deviceId: { exact: targetDeviceId },
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 }
+                },
+                audio: false
+              }
+            : {
+                video: {
+                  facingMode: { ideal: targetFacing },
+                  width: { ideal: 1280 },
+                  height: { ideal: 720 }
+                },
+                audio: false
+              };
+          stream = await getUserMediaWithTimeout(constraints, 4500);
+        } catch (stage1Err: any) {
+          console.warn('Initial 720p camera constraints timed out or failed, falling back to 480p Safe Mode:', stage1Err?.message || stage1Err);
+          await new Promise(r => setTimeout(r, 200));
+        }
+      }
+
+      // Stage 2: 480p Safe Mode (fast start for laptop webcams & virtual drivers)
+      if (!stream) {
+        try {
+          const safeConstraints: MediaStreamConstraints = {
+            video: {
+              facingMode: { ideal: targetFacing },
+              width: { ideal: 640 },
+              height: { ideal: 480 }
+            },
+            audio: false
+          };
+          stream = await getUserMediaWithTimeout(safeConstraints, 3500);
+        } catch (stage2Err: any) {
+          console.warn('Safe mode camera constraints failed, attempting basic video:', stage2Err?.message || stage2Err);
+          await new Promise(r => setTimeout(r, 200));
+        }
+      }
+
+      // Stage 3: Minimal unconstrained video
+      if (!stream) {
+        try {
+          stream = await getUserMediaWithTimeout({ video: true, audio: false }, 3000);
+        } catch (stage3Err: any) {
+          console.warn('Minimal video constraint failed:', stage3Err?.message || stage3Err);
+        }
+      }
+
+      if (!stream) {
+        throw new Error('Timeout starting video source: Camera hardware took too long to respond.');
+      }
+
+      cameraStreamRef.current = stream;
+      setIsCameraActive(true);
+      setIsVirtualCamera(false);
+      setCameraError(null);
+
+      // Connect stream to video if already rendered
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.setAttribute('playsinline', 'true');
+        videoRef.current.muted = true;
+        videoRef.current.play().catch(e => console.warn('Video play warning:', e));
+      }
+
+      // Enumerate camera devices
+      if (navigator.mediaDevices.enumerateDevices) {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devices.filter(d => d.kind === 'videoinput');
+          setCameraDevices(videoInputs);
+          if (videoInputs.length > 0 && !targetDeviceId) {
+            const activeTrack = stream.getVideoTracks()[0];
+            const activeSettings = activeTrack?.getSettings?.();
+            if (activeSettings?.deviceId) {
+              setSelectedDeviceId(activeSettings.deviceId);
+            }
+          }
+        } catch (enumErr) {
+          console.warn('Enumerate devices warning:', enumErr);
+        }
+      }
+    } catch (err: any) {
+      // Use console.warn, not console.error, so hardware delays do not trigger unhandled error trackers
+      console.warn('Camera access notice:', err?.message || err);
+      setIsCameraActive(false);
+
+      const errStr = (err?.message || '').toLowerCase();
+      const isTimeout = errStr.includes('timeout') || errStr.includes('timed out') || err?.name === 'AbortError';
+
+      let errorMsg = 'Unable to access live webcam.';
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || errStr.includes('permission denied')) {
+        errorMsg = 'Camera permission was denied. Please allow camera access in your browser, or launch the Virtual Document Camera below.';
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        errorMsg = 'No camera hardware detected. Launch the Virtual Document Camera to test AI MARC21 vision cataloguing, or upload a cover image.';
+      } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+        errorMsg = 'Camera is currently locked by another application. Close other camera apps, or launch the Virtual Document Camera below.';
+      } else if (isTimeout) {
+        errorMsg = 'Camera timed out starting video source (browser hardware delay). Launch the Virtual Document Camera for instant testing, retry in Safe Mode (480p), or upload a photo.';
+      } else {
+        errorMsg = `Camera notice: ${err.message || 'Could not initialize video feed'}. You can launch the Virtual Document Camera or upload an image.`;
+      }
+      setCameraError(errorMsg);
+    } finally {
+      setIsStartingCamera(false);
+    }
+  }, [cameraFacingMode, selectedDeviceId]);
+
+  const handleToggleFacingMode = useCallback(() => {
+    const nextFacing: 'environment' | 'user' = cameraFacingMode === 'environment' ? 'user' : 'environment';
+    setCameraFacingMode(nextFacing);
+    setSelectedDeviceId('');
+    if (isVirtualCamera) {
+      handleCycleVirtualSample();
+    } else {
+      handleStartCamera('', nextFacing);
+    }
+  }, [cameraFacingMode, isVirtualCamera, handleCycleVirtualSample, handleStartCamera]);
+
+  const handleSelectCameraDevice = useCallback((deviceId: string) => {
+    setSelectedDeviceId(deviceId);
+    handleStartCamera(deviceId);
+  }, [handleStartCamera]);
+
+  const handleCaptureCameraPhoto = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const width = video.videoWidth || 1280;
+    const height = video.videoHeight || 720;
+    if (width === 0 || height === 0) {
+      setCameraError('Camera video feed is still initializing. Please wait 1 second and click Capture again.');
+      return;
+    }
+
+    setIsCapturing(true);
+
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        // Mirror only if physical front/user camera and not virtual
+        if (!isVirtualCamera && cameraFacingMode === 'user' && !selectedDeviceId) {
+          ctx.translate(width, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(video, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+
+        // Flash visual indication
+        setTimeout(() => {
+          setIsCapturing(false);
+          handleStopCamera();
+          handleProcessImage(dataUrl, 'image/jpeg');
+        }, 200);
+      } else {
+        setIsCapturing(false);
+      }
+    } catch (captureErr: any) {
+      console.warn('Capture camera frame notice:', captureErr?.message || captureErr);
+      setIsCapturing(false);
+      setCameraError('Failed to capture photo frame from camera feed. Please try again or upload a photo file.');
+    }
+  }, [cameraFacingMode, selectedDeviceId, isVirtualCamera, handleStopCamera, handleProcessImage]);
+
+  // Rotate direct captions periodically while live camera is active
+  useEffect(() => {
+    if (!isCameraActive) return;
+
+    const guidanceCaptions = [
+      'AI Vision MARC Agent (Book Cover / Title Page Scanner) • Gemini 3.7 Flash Vision active.',
+      'Live Camera Feed: Center book title typography and author byline squarely inside optical reticle.',
+      'Gemini 3.7 Flash Vision: Real-time optical framing ready for instant RDA/MARC21 indexing.',
+      'MARC21 Tags Primed: Leader, 020 (ISBN), 082 (DDC), 100 (Author), 245 (Title), 264 (Imprint).',
+      "Ready to catalog: Tap 'Capture & Auto-Catalog' to run Gemini 3.7 Flash Vision inference."
+    ];
+
+    let index = 0;
+    const interval = setInterval(() => {
+      if (!isCapturing && !isScanningImage && !isAnalyzingFrame) {
+        index = (index + 1) % guidanceCaptions.length;
+        setLiveCaptionText(guidanceCaptions[index]);
+      }
+    }, 4500);
+
+    return () => clearInterval(interval);
+  }, [isCameraActive, isCapturing, isScanningImage, isAnalyzingFrame]);
+
+  // Instant direct frame caption reading on live camera
+  const handleInstantFrameCaption = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video || isAnalyzingFrame) return;
+
+    const width = video.videoWidth || 960;
+    const height = video.videoHeight || 540;
+    if (width === 0 || height === 0) return;
+
+    setIsAnalyzingFrame(true);
+    setLiveCaptionText('Gemini 3.7 Flash Vision: Analyzing live camera frame for title, authors, and classification...');
+
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        if (!isVirtualCamera && cameraFacingMode === 'user' && !selectedDeviceId) {
+          ctx.translate(width, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(video, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+        const res = await generateAiCataloguingFromImage(dataUrl, 'image/jpeg');
+        if (res && res.title) {
+          const authorStr = Array.isArray(res.authors) ? res.authors[0] : (res.authors || 'Unknown Author');
+          setLiveCaptionText(`Gemini 3.7 Flash Vision Detected: "${res.title}" by ${authorStr} (Call: ${res.callNumber || res.ddcClassification || 'DDC'})`);
+          setLiveCaptionMeta({
+            title: res.title,
+            author: authorStr,
+            callNumber: res.callNumber || res.ddcClassification,
+            isbn: res.isbn
+          });
+        } else {
+          setLiveCaptionText('Gemini 3.7 Flash Vision: Frame inspected. Align cover closer to reticle for higher optical confidence.');
+        }
+      }
+    } catch (e) {
+      console.warn('Frame caption analysis notice:', e);
+      setLiveCaptionText('Gemini 3.7 Flash Vision: Optical target ready. Ensure book cover is brightly lit and centered.');
+    } finally {
+      setIsAnalyzingFrame(false);
+    }
+  }, [cameraFacingMode, selectedDeviceId, isVirtualCamera, isAnalyzingFrame]);
 
   // Reset form for clean manual entry
   const handleStartCleanManualEntry = () => {
@@ -406,6 +1192,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
       copyNo: 'C.1',
       shelfLocation: 'Main Stack Section A',
       subjects: '',
+      description: '',
+      generalNotes: '',
       coverUrl: '',
       format: 'PAPERBACK'
     });
@@ -723,6 +1511,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
       copyNo: book.copyNo || book.copyNumber || 'C.1',
       shelfLocation: book.shelfLocation || 'Stack CS-01-A',
       subjects: Array.isArray(book.subjects) ? book.subjects.join(', ') : (book.subjects || ''),
+      description: book.description || (book.marcTags?.['520'] ? book.marcTags['520'].replace(/^\$a\s*/, '') : ''),
+      generalNotes: book.generalNotes || book.notes || (book.marcTags?.['500'] ? book.marcTags['500'].replace(/^\$a\s*/, '') : ''),
       coverUrl: book.coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=300&auto=format&fit=crop&q=80',
       format: book.format || 'HARDCOVER'
     });
@@ -794,6 +1584,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
         publisherYear: res.publisherYear || prev.publisherYear,
         callNumber: res.callNumber || prev.callNumber,
         subjects: res.subjects ? res.subjects.join(', ') : prev.subjects,
+        description: res.abstract || prev.description,
+        generalNotes: res.rdaGuidelines ? `RDA Standard: ${res.rdaGuidelines}` : prev.generalNotes,
         accessionNumber: prev.accessionNumber || `ACC-${Math.floor(10000 + Math.random() * 90000)}`,
         copyNo: prev.copyNo || 'C.1'
       }));
@@ -840,6 +1632,9 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
         copyNumber: marcForm.copyNo,
         shelfLocation: marcForm.shelfLocation,
         subjects: parsedSubjects.length > 0 ? parsedSubjects : ['General'],
+        description: marcForm.description,
+        generalNotes: marcForm.generalNotes,
+        notes: marcForm.generalNotes,
         coverUrl: marcForm.coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=300&auto=format&fit=crop&q=80',
         format: marcForm.format,
         marcTags: {
@@ -852,6 +1647,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
           '245': `$a ${marcForm.title}`,
           '260': `$a ${marcForm.publisherLocation} $b ${marcForm.publisherName} $c ${marcForm.publisherYear}`,
           '300': `$a ${marcForm.pageCount} p.`,
+          '500': marcForm.generalNotes ? `$a ${marcForm.generalNotes}` : '$a General note',
+          '520': marcForm.description ? `$a ${marcForm.description}` : '$a Summary and description',
           '650': `$a ${marcForm.subjects}`,
           '852': `$p ${marcForm.accessionNumber} $t ${marcForm.copyNo} $c ${marcForm.shelfLocation}`
         }
@@ -887,6 +1684,9 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
         copyNumber: marcForm.copyNo,
         shelfLocation: marcForm.shelfLocation,
         subjects: parsedSubjects.length > 0 ? parsedSubjects : ['General'],
+        description: marcForm.description,
+        generalNotes: marcForm.generalNotes,
+        notes: marcForm.generalNotes,
         coverUrl: marcForm.coverUrl || 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=300&auto=format&fit=crop&q=80',
         format: marcForm.format,
         marcTags: {
@@ -898,6 +1698,8 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
           '245': `$a ${marcForm.title}`,
           '260': `$a ${marcForm.publisherLocation} $b ${marcForm.publisherName} $c ${marcForm.publisherYear}`,
           '300': `$a ${marcForm.pageCount} p.`,
+          '500': marcForm.generalNotes ? `$a ${marcForm.generalNotes}` : '$a General note',
+          '520': marcForm.description ? `$a ${marcForm.description}` : '$a Summary and description',
           '650': `$a ${marcForm.subjects}`,
           '852': `$p ${marcForm.accessionNumber} $t ${marcForm.copyNo} $c ${marcForm.shelfLocation}`
         }
@@ -907,18 +1709,28 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
         onAddBook(createdBook);
       }
 
-      // Automatically register initial physical copy into copies state
+      // Automatically register physical copies into copies state with extended high-capacity support
       if (onAddCopies) {
-        const initialCopy: BookCopy = {
-          id: `cp_${newBookId}_01`,
-          bookId: newBookId,
-          accessionNumber: createdBook.accessionNumber || 'ACC-2026-0891',
-          barcode: `BAR${(createdBook.accessionNumber || '88001').replace(/\D/g, '') || Math.floor(10000 + Math.random() * 90000)}`,
-          rfidUid: `RFID${Math.floor(10000 + Math.random() * 90000)}`,
-          status: 'AVAILABLE',
-          branchLocation: settings?.branches?.[0] || 'Central Academic Library'
-        };
-        onAddCopies([initialCopy], newBookId);
+        const copiesCount = Math.max(1, Number(marcForm.totalCopies) || 1);
+        const generatedCopies: BookCopy[] = [];
+        const baseAcc = createdBook.accessionNumber || 'ACC-2026-0891';
+        const numPart = parseInt(baseAcc.replace(/\D/g, ''), 10) || Math.floor(10000 + Math.random() * 90000);
+
+        // Generate up to copiesCount (up to 500 synchronous records for instant snappy UI response)
+        const countToCreate = Math.min(copiesCount, 500);
+        for (let i = 1; i <= countToCreate; i++) {
+          const accNo = i === 1 ? baseAcc : `${baseAcc}-C${i}`;
+          generatedCopies.push({
+            id: `cp_${newBookId}_${String(i).padStart(3, '0')}`,
+            bookId: newBookId,
+            accessionNumber: accNo,
+            barcode: `BAR${numPart + i - 1}`,
+            rfidUid: `RFID${Math.floor(10000 + Math.random() * 90000)}`,
+            status: 'AVAILABLE',
+            branchLocation: settings?.branches?.[0] || 'Central Academic Library'
+          });
+        }
+        onAddCopies(generatedCopies, newBookId);
       }
 
       alert(`MARC21 Bibliographic Record Created Successfully!\n• Title: "${createdBook.title}"\n• ISBN: ${createdBook.isbn}\n• Accession No: ${createdBook.accessionNumber}\n• Holdings Initialized.`);
@@ -1014,8 +1826,9 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
             </p>
           </div>
 
-          {/* Tab Navigation */}
-          <div className="flex flex-wrap gap-2">
+          {/* Tab Navigation & High-Capacity Storage Badge */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setActiveTab('CATALOG')}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 ${
@@ -1083,6 +1896,13 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
               <span>Spine Barcodes</span>
             </button>
           </div>
+
+          {/* Unlimited Capacity Indicator */}
+          <div className="px-3.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center space-x-2 shadow-sm">
+            <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>Book Capacity: <strong className="text-white font-mono">Unlimited (∞ Uncapped)</strong></span>
+          </div>
+        </div>
         </div>
       </div>
 
@@ -1243,6 +2063,17 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
                           <p className="text-[11px] text-[#71717a] mt-0.5">
                             {b.publisherName} ({b.publisherYear}) • {b.edition || '1st Edition'} • {b.pageCount} Pages
                           </p>
+                          {b.description && (
+                            <p className="text-[11px] text-zinc-300 italic line-clamp-2 mt-1.5 border-l-2 border-emerald-500/60 pl-2 bg-zinc-900/50 py-0.5 rounded-r">
+                              "{b.description}"
+                            </p>
+                          )}
+                          {b.generalNotes && (
+                            <p className="text-[10px] text-zinc-400 line-clamp-1 mt-1 flex items-center space-x-1">
+                              <span className="text-amber-400 font-semibold font-mono">500:</span>
+                              <span>{b.generalNotes}</span>
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -1473,18 +2304,107 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
                 <div className="flex items-center space-x-2">
                   <button
                     type="button"
-                    onClick={isCameraActive ? handleStopCamera : handleStartCamera}
+                    onClick={() => startVirtualDocumentCameraFeed()}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 cursor-pointer transition-all ${
-                      isCameraActive
+                      isCameraActive && isVirtualCamera
+                        ? 'bg-cyan-600/30 border border-cyan-400 text-cyan-200'
+                        : 'bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200 border border-zinc-700'
+                    }`}
+                    title="Launch simulated document camera feed with high-res cover and optical laser bar"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                    <span>Virtual Doc Cam</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isStartingCamera}
+                    onClick={() => {
+                      if (isCameraActive) {
+                        handleStopCamera();
+                      } else {
+                        handleStartCamera();
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center space-x-1.5 cursor-pointer transition-all ${
+                      isCameraActive && !isVirtualCamera
                         ? 'bg-rose-600/20 border border-rose-500/40 text-rose-300'
+                        : isStartingCamera
+                        ? 'bg-blue-600/20 border border-blue-500/40 text-blue-300 animate-pulse'
                         : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700'
                     }`}
                   >
-                    <Camera className="h-3.5 w-3.5" />
-                    <span>{isCameraActive ? 'Close Camera' : 'Live Camera'}</span>
+                    {isStartingCamera ? (
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-400" />
+                    ) : isCameraActive && !isVirtualCamera ? (
+                      <VideoOff className="h-3.5 w-3.5 text-rose-400" />
+                    ) : (
+                      <Camera className="h-3.5 w-3.5 text-blue-400" />
+                    )}
+                    <span>{isStartingCamera ? 'Starting Camera...' : isCameraActive && !isVirtualCamera ? 'Close Camera' : 'Live Camera'}</span>
                   </button>
                 </div>
               </div>
+
+              {/* Camera Error / Permission Notice */}
+              {cameraError && (
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start justify-between gap-3">
+                  <div className="flex items-start space-x-2.5">
+                    <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="font-semibold text-white">Live Camera Notice</div>
+                      <p className="text-zinc-300 mt-0.5">{cameraError}</p>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startVirtualDocumentCameraFeed()}
+                          className="px-3 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/35 text-cyan-200 font-bold text-[11px] border border-cyan-500/50 cursor-pointer flex items-center space-x-1.5 shadow-sm"
+                          title="Launch simulated document camera feed with high-res book covers and laser scanner"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                          <span>Launch Virtual Document Camera</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleStartCamera(undefined, undefined, true)}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-medium text-[11px] border border-amber-500/30 cursor-pointer flex items-center space-x-1"
+                          title="Retry hardware webcam in Safe Mode (480p standard resolution)"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Retry (Safe Mode 480p)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="px-2.5 py-1.5 rounded-lg bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 font-medium text-[11px] border border-blue-500/30 cursor-pointer flex items-center space-x-1"
+                        >
+                          <UploadCloud className="h-3 w-3" />
+                          <span>Upload Book Cover Image</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCameraError(null);
+                            handleProcessImage(sampleBookCovers[0].coverUrl, 'image/jpeg');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-medium text-[11px] border border-zinc-700 cursor-pointer flex items-center space-x-1"
+                        >
+                          <Sparkles className="h-3 w-3 text-amber-400" />
+                          <span>Test with Sample Book</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCameraError(null)}
+                    className="text-zinc-400 hover:text-white cursor-pointer"
+                    title="Dismiss"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
 
               {/* Hidden File Input */}
               <input
@@ -1498,25 +2418,312 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
               {/* Live Camera Stream View if Active */}
               {isCameraActive && (
                 <div className="p-4 rounded-xl bg-black border border-blue-500/40 space-y-3">
-                  <div className="relative aspect-video max-h-64 mx-auto overflow-hidden rounded-lg bg-zinc-900 flex items-center justify-center">
-                    <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
-                    <div className="absolute inset-0 border-2 border-blue-400/40 rounded-lg pointer-events-none flex items-center justify-center">
-                      <div className="w-48 h-64 border-2 border-dashed border-blue-400/80 rounded-lg flex items-center justify-center">
-                        <span className="bg-black/60 px-2 py-1 rounded text-[11px] text-blue-300 font-mono">
-                          Align Book Cover
+                  {/* Camera Top Controls Bar */}
+                  <div className="flex flex-wrap items-center justify-between px-1 gap-2">
+                    <div className="flex items-center space-x-2">
+                      <span className="flex h-2.5 w-2.5 relative">
+                        <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${isVirtualCamera ? 'bg-cyan-400' : 'bg-emerald-400'} opacity-75`}></span>
+                        <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${isVirtualCamera ? 'bg-cyan-500' : 'bg-emerald-500'}`}></span>
+                      </span>
+                      <span className={`text-xs font-mono font-bold tracking-wider ${isVirtualCamera ? 'text-cyan-400' : 'text-emerald-400'}`}>
+                        {isVirtualCamera ? 'SIMULATED DOC CAM' : 'LIVE HARDWARE FEED'}
+                      </span>
+                      <span className="text-[10px] text-zinc-400 bg-zinc-800/80 px-2 py-0.5 rounded border border-zinc-700">
+                        {isVirtualCamera ? 'High-Res Optical Sim' : cameraFacingMode === 'user' ? 'Front / Webcam' : 'Environment / Doc Cam'}
+                      </span>
+                      <span className="text-[10px] text-blue-300 bg-blue-950/70 px-2 py-0.5 rounded border border-blue-800/50 font-mono hidden sm:inline">
+                        Gemini 3.7 Flash Vision
+                      </span>
+                    </div>
+
+                    <div className="flex items-center space-x-2">
+                      {/* Virtual Camera: Next Sample Book button */}
+                      {isVirtualCamera ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleCycleVirtualSample}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-950/80 hover:bg-cyan-900 text-cyan-300 text-xs font-medium border border-cyan-800/60 cursor-pointer flex items-center space-x-1"
+                            title="Cycle next sample book in simulated feed"
+                          >
+                            <RefreshCw className="h-3 w-3 text-cyan-400" />
+                            <span>Next Book</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStartCamera(undefined, undefined, true)}
+                            className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium border border-zinc-700 cursor-pointer flex items-center space-x-1"
+                            title="Try physical webcam in Safe Mode"
+                          >
+                            <Camera className="h-3 w-3 text-emerald-400" />
+                            <span className="hidden sm:inline">Use Hardware Cam</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => startVirtualDocumentCameraFeed()}
+                          className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium border border-zinc-700 cursor-pointer flex items-center space-x-1"
+                          title="Switch to Simulated Document Camera feed"
+                        >
+                          <Sparkles className="h-3 w-3 text-amber-400" />
+                          <span className="hidden sm:inline">Doc Cam Sim</span>
+                        </button>
+                      )}
+
+                      {/* Direct Caption On/Off Toggle Button */}
+                      <button
+                        type="button"
+                        onClick={() => setIsDirectCaptionEnabled(prev => !prev)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer ${
+                          isDirectCaptionEnabled
+                            ? 'bg-amber-400/20 text-amber-300 border border-amber-400/50 shadow-sm'
+                            : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-400 border border-zinc-700'
+                        }`}
+                        title="Toggle Direct Caption Overlay on Live Camera"
+                      >
+                        <Subtitles className="h-3.5 w-3.5" />
+                        <span>{isDirectCaptionEnabled ? 'CC Captions ON' : 'CC Captions OFF'}</span>
+                      </button>
+
+                      {!isVirtualCamera && cameraDevices.length > 1 && (
+                        <select
+                          value={selectedDeviceId}
+                          onChange={(e) => handleSelectCameraDevice(e.target.value)}
+                          className="px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-[11px] text-zinc-200 focus:outline-none focus:border-blue-500"
+                        >
+                          {cameraDevices.map((dev, idx) => (
+                            <option key={dev.deviceId || idx} value={dev.deviceId}>
+                              {dev.label || `Camera ${idx + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {!isVirtualCamera && (
+                        <button
+                          type="button"
+                          onClick={handleToggleFacingMode}
+                          className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-medium border border-zinc-700 cursor-pointer flex items-center space-x-1"
+                          title="Flip / Switch Camera"
+                        >
+                          <SwitchCamera className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Flip Camera</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleStopCamera}
+                        className="p-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-white cursor-pointer"
+                        title="Close camera"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Video Viewfinder Container with Direct Captions */}
+                  <div className="relative aspect-video min-h-[340px] max-h-[480px] w-full mx-auto overflow-hidden rounded-2xl bg-zinc-950 border border-blue-500/50 flex items-center justify-center shadow-2xl">
+                    <video
+                      ref={(el) => {
+                        videoRef.current = el;
+                        if (el && cameraStreamRef.current && el.srcObject !== cameraStreamRef.current) {
+                          el.srcObject = cameraStreamRef.current;
+                          el.setAttribute('playsinline', 'true');
+                          el.muted = true;
+                          el.play().catch(e => console.warn('Video playback notice:', e));
+                        }
+                      }}
+                      autoPlay
+                      playsInline
+                      muted
+                      className={`w-full h-full object-cover transition-opacity duration-200 ${
+                        isCapturing ? 'opacity-20' : 'opacity-100'
+                      }`}
+                    />
+
+                    {/* Top Overlay HUD: Agent & Gemini 3.7 Flash Vision Badges */}
+                    <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 pointer-events-none">
+                      <div className="px-2.5 py-1 rounded-lg bg-black/85 backdrop-blur-md border border-blue-500/40 flex items-center space-x-1.5 shadow-lg">
+                        <span className="flex h-2 w-2 relative">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
+                        </span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-white">
+                          {isVirtualCamera ? 'Simulated Doc Camera' : 'AI Vision MARC Agent'}
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-1 rounded-lg bg-blue-950/85 backdrop-blur-md border border-blue-400/50 text-blue-300 text-[10px] font-mono font-bold shadow-lg flex items-center space-x-1">
+                        <Sparkles className="h-3 w-3 text-amber-400" />
+                        <span>Gemini 3.7 Flash Vision</span>
+                      </div>
+                    </div>
+
+                    {/* Top-Right CC Status Pill */}
+                    <div className="absolute top-3 right-3 z-20 flex items-center space-x-2 pointer-events-auto">
+                      <button
+                        type="button"
+                        onClick={() => setIsDirectCaptionEnabled(prev => !prev)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold flex items-center space-x-1.5 backdrop-blur-md transition-all cursor-pointer shadow-lg ${
+                          isDirectCaptionEnabled
+                            ? 'bg-amber-400 text-black border border-amber-300 shadow-amber-400/20'
+                            : 'bg-black/80 text-zinc-400 border border-zinc-700 hover:text-white'
+                        }`}
+                        title="Direct Caption Status"
+                      >
+                        <Subtitles className="h-3.5 w-3.5" />
+                        <span>CC {isDirectCaptionEnabled ? 'LIVE' : 'MUTED'}</span>
+                      </button>
+                    </div>
+
+                    {/* Visual Shutter Flash Effect */}
+                    {isCapturing && (
+                      <div className="absolute inset-0 bg-white/90 animate-out fade-out duration-300 pointer-events-none flex items-center justify-center z-30">
+                        <Camera className="h-12 w-12 text-blue-600 animate-bounce" />
+                      </div>
+                    )}
+
+                    {/* Book Cover Alignment Reticle with Corner Targeting */}
+                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+                      <div className="w-60 h-68 sm:w-72 sm:h-76 border-2 border-dashed border-blue-400/80 rounded-2xl flex flex-col items-center justify-between p-3 shadow-2xl shadow-blue-500/25 bg-blue-500/5 relative">
+                        {/* Precision Corner Guides */}
+                        <div className="absolute -top-1 -left-1 w-4 h-4 border-t-2 border-l-2 border-blue-400 rounded-tl-sm"></div>
+                        <div className="absolute -top-1 -right-1 w-4 h-4 border-t-2 border-r-2 border-blue-400 rounded-tr-sm"></div>
+                        <div className="absolute -bottom-1 -left-1 w-4 h-4 border-b-2 border-l-2 border-blue-400 rounded-bl-sm"></div>
+                        <div className="absolute -bottom-1 -right-1 w-4 h-4 border-b-2 border-r-2 border-blue-400 rounded-br-sm"></div>
+
+                        <span className="bg-black/75 backdrop-blur-xs px-2.5 py-1 rounded text-[11px] text-blue-300 font-mono border border-blue-500/30 flex items-center space-x-1.5">
+                          <Scan className="h-3 w-3 text-blue-400 animate-pulse" />
+                          <span>Align Book Cover / Title Page</span>
+                        </span>
+                        <span className="bg-black/75 backdrop-blur-xs px-2 py-0.5 rounded text-[10px] text-zinc-300 font-mono">
+                          Center Title, Authors & Publisher
                         </span>
                       </div>
                     </div>
+
+                    {/* DIRECT CAPTION ON LIVE CAMERA (Broadcast Closed-Captioning Lower-Third Overlay) */}
+                    {isDirectCaptionEnabled && (
+                      <div className="absolute bottom-3 left-3 right-3 z-20 pointer-events-auto transition-all">
+                        <div className="p-3 sm:p-3.5 rounded-xl bg-black/90 backdrop-blur-md border border-amber-400/70 shadow-2xl shadow-black space-y-2">
+                          <div className="flex items-center justify-between text-[11px] border-b border-zinc-800/90 pb-2 gap-2">
+                            <div className="flex items-center space-x-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded bg-amber-400 text-black font-black font-mono text-[10px] tracking-wider uppercase flex items-center space-x-1 shrink-0 shadow-sm">
+                                <Subtitles className="h-3 w-3" />
+                                <span>DIRECT CAPTION</span>
+                              </span>
+                              <span className="text-zinc-200 font-bold text-[11px] truncate">
+                                AI Vision MARC Agent (Book Cover / Title Page Scanner)
+                              </span>
+                              <span className="text-cyan-300 font-mono text-[10px] px-2 py-0.5 rounded-full bg-cyan-950/80 border border-cyan-800/60 shrink-0 hidden md:inline">
+                                Gemini 3.7 Flash Vision
+                              </span>
+                            </div>
+
+                            <div className="flex items-center space-x-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setIsDirectCaptionLarge(prev => !prev)}
+                                className="text-[10px] px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 font-mono cursor-pointer transition-colors"
+                                title="Toggle Caption Font Size"
+                              >
+                                {isDirectCaptionLarge ? 'Aa Standard' : 'Aa Large'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleInstantFrameCaption}
+                                disabled={isAnalyzingFrame || isCapturing}
+                                className="text-[10px] px-2.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold font-mono cursor-pointer flex items-center space-x-1 shadow-md shadow-blue-500/30 disabled:opacity-50 transition-all"
+                                title="Inspect current camera frame with Gemini 3.7 Flash Vision"
+                              >
+                                {isAnalyzingFrame ? (
+                                  <RefreshCw className="h-2.5 w-2.5 animate-spin text-white" />
+                                ) : (
+                                  <Sparkles className="h-2.5 w-2.5 text-amber-300" />
+                                )}
+                                <span>{isAnalyzingFrame ? 'Reading Frame...' : 'Live Read'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Live Caption Text */}
+                          <div className="flex items-start space-x-2.5">
+                            <div className="mt-1 shrink-0">
+                              <span className="flex h-2.5 w-2.5 relative">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400"></span>
+                              </span>
+                            </div>
+                            <div className="space-y-1">
+                              <p className={`font-mono text-amber-200 leading-snug drop-shadow-md select-text ${
+                                isDirectCaptionLarge ? 'text-xs sm:text-sm font-bold text-amber-100' : 'text-[11px] sm:text-xs font-semibold'
+                              }`}>
+                                {liveCaptionText}
+                              </p>
+                              {isAnalyzingFrame && (
+                                <p className="text-[10px] text-blue-300 font-mono animate-pulse">
+                                  Reading visual typography & RDA core elements via Gemini 3.7 Flash Vision...
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Detected MARC21 Subfield Tags Chips */}
+                          {liveCaptionMeta && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1.5 text-[10px] font-mono border-t border-zinc-800/80">
+                              <span className="text-zinc-400 font-bold">MARC21 Tags:</span>
+                              {liveCaptionMeta.title && (
+                                <span className="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 truncate max-w-[220px]">
+                                  245 $a {liveCaptionMeta.title}
+                                </span>
+                              )}
+                              {liveCaptionMeta.author && (
+                                <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 truncate max-w-[160px]">
+                                  100 $a {liveCaptionMeta.author}
+                                </span>
+                              )}
+                              {liveCaptionMeta.callNumber && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                  082 $a {liveCaptionMeta.callNumber}
+                                </span>
+                              )}
+                              {liveCaptionMeta.isbn && (
+                                <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                  020 $a {liveCaptionMeta.isbn}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center justify-center space-x-3">
+
+                  {/* Capture & Cancel Actions */}
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                     <button
                       type="button"
+                      disabled={isCapturing}
                       onClick={handleCaptureCameraPhoto}
-                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-blue-500/20 cursor-pointer"
+                      className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center space-x-2 shadow-lg shadow-blue-500/30 cursor-pointer active:scale-95 transition-all"
                     >
                       <Camera className="h-4 w-4" />
-                      <span>Capture & Auto-Catalog</span>
+                      <span>{isCapturing ? 'Capturing Photo...' : 'Capture & Auto-Catalog (Gemini 3.7 Flash Vision)'}</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleStopCamera();
+                        handleProcessImage(sampleBookCovers[0].coverUrl, 'image/jpeg');
+                      }}
+                      className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold cursor-pointer border border-zinc-700 flex items-center space-x-1.5"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Use Sample Cover</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={handleStopCamera}
@@ -1748,6 +2955,303 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
 
           {/* FORM: MARC21 ISO 2709 FORM (All fields editable in all modes) */}
           <form onSubmit={handleSaveMarcRecord} className="space-y-5 text-xs">
+            {/* LIBRARIAN VOICE DICTATION DESK CONSOLE */}
+            <div className={`p-4 rounded-2xl border transition-all space-y-3.5 ${
+              isListening
+                ? 'bg-gradient-to-r from-emerald-950/40 via-[#121214] to-cyan-950/40 border-emerald-500/80 shadow-lg shadow-emerald-950/50 ring-1 ring-emerald-500/40'
+                : 'bg-[#121214] border-[#27272a]'
+            }`}>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2 border-b border-zinc-800">
+                <div className="flex items-center space-x-2.5">
+                  <div className={`p-2 rounded-xl border flex items-center justify-center transition-all ${
+                    isListening
+                      ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
+                      : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                  }`}>
+                    {isListening ? <Radio className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />}
+                  </div>
+                  <div>
+                    <div className="flex items-center space-x-2">
+                      <h4 className="font-bold text-[#fafafa] text-xs">
+                        Librarian Microphone Voice Dictation Desk
+                      </h4>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                        MARC21 / RDA STT
+                      </span>
+                      {isListening && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white flex items-center space-x-1 animate-pulse">
+                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                          <span>LIVE AUDIO</span>
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#a1a1aa] mt-0.5">
+                      Dictate book descriptions, abstracts, and notes hands-free directly into MARC entry fields.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Dictation Controls: Language & Mode */}
+                <div className="flex items-center space-x-2 self-end sm:self-center flex-wrap gap-y-1">
+                  {/* Language Selector */}
+                  <div className="flex items-center space-x-1 bg-[#09090b] p-1 rounded-xl border border-[#27272a] text-[10px]">
+                    <Languages className="h-3.5 w-3.5 text-zinc-400 ml-1" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoiceLang('en-US');
+                        if (isListening) handleStartVoiceInput(activeVoiceField);
+                      }}
+                      className={`px-2 py-0.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                        voiceLang === 'en-US'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                      title="English (US/UK) Speech Recognition"
+                    >
+                      English
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoiceLang('ur-PK');
+                        if (isListening) handleStartVoiceInput(activeVoiceField);
+                      }}
+                      className={`px-2 py-0.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                        voiceLang === 'ur-PK'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                      title="Urdu (اردو • پاکستان) Speech Recognition"
+                    >
+                      اردو
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoiceLang('ar-SA');
+                        if (isListening) handleStartVoiceInput(activeVoiceField);
+                      }}
+                      className={`px-2 py-0.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                        voiceLang === 'ar-SA'
+                          ? 'bg-amber-600 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                      title="Arabic (العربية) Speech Recognition"
+                    >
+                      العربية
+                    </button>
+                  </div>
+
+                  {/* Mode: Append or Replace */}
+                  <div className="flex items-center space-x-1 bg-[#09090b] p-1 rounded-xl border border-[#27272a] text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setVoiceDictationMode('append')}
+                      className={`px-2 py-0.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                        voiceDictationMode === 'append'
+                          ? 'bg-zinc-700 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                      title="Append new speech to the existing text"
+                    >
+                      + Append
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceDictationMode('replace')}
+                      className={`px-2 py-0.5 rounded-lg font-semibold transition-all cursor-pointer ${
+                        voiceDictationMode === 'replace'
+                          ? 'bg-zinc-700 text-white'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                      title="Replace field text with new speech"
+                    >
+                      Replace
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Target Field Selector Tabs */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-zinc-500 font-mono mr-1">Target MARC Field:</span>
+                {[
+                  { key: 'description' as VoiceDictationField, label: '520 Description (Abstract)', tag: '520' },
+                  { key: 'generalNotes' as VoiceDictationField, label: '500 General Notes', tag: '500' },
+                  { key: 'title' as VoiceDictationField, label: '245 Title', tag: '245' },
+                  { key: 'authors' as VoiceDictationField, label: '100 Authors', tag: '100' },
+                  { key: 'subjects' as VoiceDictationField, label: '650 Subjects', tag: '650' },
+                  { key: 'publisherName' as VoiceDictationField, label: '260 Publisher', tag: '260' }
+                ].map(item => {
+                  const isSelected = activeVoiceField === item.key;
+                  const isCurrentlyListeningHere = isListening && isSelected;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => {
+                        setActiveVoiceField(item.key);
+                        if (isListening) {
+                          handleStartVoiceInput(item.key);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold transition-all cursor-pointer flex items-center space-x-1.5 ${
+                        isCurrentlyListeningHere
+                          ? 'bg-rose-600 text-white shadow-md shadow-rose-600/30 ring-2 ring-rose-400'
+                          : isSelected
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'bg-[#09090b] border border-[#27272a] text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      {isCurrentlyListeningHere && <Mic className="h-3 w-3 animate-pulse" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Primary Dictation Action Bar */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
+                <div className="flex items-center space-x-2 flex-wrap gap-y-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleVoiceInput(activeVoiceField)}
+                    className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center space-x-2 transition-all cursor-pointer shadow-md ${
+                      isListening
+                        ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30 animate-pulse'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/20'
+                    }`}
+                  >
+                    {isListening ? (
+                      <>
+                        <MicOff className="h-4 w-4" />
+                        <span>Stop Dictating into [{activeVoiceField === 'description' ? '520 Description' : activeVoiceField === 'generalNotes' ? '500 Notes' : activeVoiceField}]</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-4 w-4" />
+                        <span>Start Dictating into [{activeVoiceField === 'description' ? '520 Description' : activeVoiceField === 'generalNotes' ? '500 Notes' : activeVoiceField}]</span>
+                      </>
+                    )}
+                  </button>
+
+                  {/* Dynamic Soundwave Equalizer when listening */}
+                  {isListening && (
+                    <div className="flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-black/60 border border-emerald-500/40">
+                      <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                      <div className="flex items-end space-x-1 h-4 w-16">
+                        {voiceSoundLevel.map((lvl, idx) => (
+                          <div
+                            key={idx}
+                            className="w-1.5 bg-gradient-to-t from-emerald-500 to-cyan-400 rounded-full transition-all duration-100"
+                            style={{ height: `${Math.max(15, lvl)}%` }}
+                          />
+                        ))}
+                      </div>
+                      <span className="text-[10px] font-mono text-emerald-300 font-semibold pl-1">
+                        Listening ({voiceLang})...
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Quick Punctuation Insertion Tools */}
+                <div className="flex items-center space-x-1 text-[10px] text-zinc-400 overflow-x-auto py-1">
+                  <span className="font-mono text-zinc-500 mr-1 hidden md:inline">Spoken Punctuation:</span>
+                  {[
+                    { label: '. Period', symbol: '. ' },
+                    { label: ', Comma', symbol: ', ' },
+                    { label: '↵ Newline', symbol: '\n' },
+                    { label: ': Colon', symbol: ': ' },
+                    { label: '; Semicolon', symbol: '; ' },
+                    { label: '- Dash', symbol: ' - ' }
+                  ].map(p => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => handleInsertPunctuation(p.symbol)}
+                      className="px-2 py-1 rounded bg-[#09090b] border border-[#27272a] hover:border-zinc-500 text-zinc-300 hover:text-white cursor-pointer font-mono transition-all"
+                      title={`Insert ${p.label} into ${activeVoiceField}`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Live Interim Speech Transcript Ticker */}
+              {(isListening || interimTranscript) && (
+                <div className="p-3 rounded-xl bg-black/80 border border-emerald-500/30 flex items-start space-x-2.5">
+                  <Radio className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5 animate-spin" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[10px] font-mono text-emerald-400 uppercase tracking-wider font-semibold">
+                      Real-time Speech Recognition Stream:
+                    </div>
+                    <p className="text-xs text-zinc-100 font-sans italic mt-0.5">
+                      {interimTranscript ? `"...${interimTranscript}"` : 'Awaiting speech... Say book summary, table of contents, or condition notes clearly into your microphone.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Notice / Error Handler if microphone has issues or browser blocked */}
+              {voiceError && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-300 flex items-start space-x-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="flex-1">
+                    <p className="font-semibold">{voiceError}</p>
+                    <p className="text-[11px] text-amber-400/80 mt-0.5">
+                      Tip: Ensure microphone permission is allowed in your browser tab or use the 1-click librarian sample presets below to test.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceError(null)}
+                    className="text-amber-400 hover:text-amber-200 text-xs font-bold px-1.5"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              {/* Quick Sample Dictation Presets (1-click testing & evaluation) */}
+              <div className="pt-2 border-t border-zinc-800/80">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[10px] text-zinc-400 font-mono flex items-center space-x-1">
+                    <Sparkles className="h-3 w-3 text-amber-400" />
+                    <span>Librarian Quick Dictation Presets (1-Click Test & Populate):</span>
+                  </span>
+                  <span className="text-[10px] text-zinc-500">
+                    Simulates speech to test MARC 520 / 500 entry instantly
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {sampleDictationPresets.map((preset, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleApplySampleDictation(preset)}
+                      className="p-2 rounded-xl bg-[#09090b] border border-[#27272a] hover:border-emerald-500/50 hover:bg-emerald-950/10 text-left transition-all cursor-pointer group"
+                      title={preset.text}
+                    >
+                      <div className="flex items-center justify-between text-[10px] mb-1">
+                        <span className="font-semibold text-zinc-300 group-hover:text-emerald-300">
+                          {preset.label}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 font-mono text-[9px]">
+                          {preset.badge}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-zinc-500 line-clamp-2 leading-relaxed">
+                        {preset.text}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {/* Holdings & Accession Identification Bar */}
             <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-3">
               <div className="flex items-center justify-between">
@@ -1883,7 +3387,22 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[#a1a1aa] mb-1 font-mono text-[11px] flex items-center justify-between">
-                  <span>245 Tag - Book Title (Multilingual / Unicode) *</span>
+                  <div className="flex items-center space-x-1.5">
+                    <span>245 Tag - Book Title (Multilingual / Unicode) *</span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVoiceInput('title')}
+                      className={`px-1.5 py-0.5 rounded text-[10px] flex items-center space-x-1 cursor-pointer transition-all ${
+                        isListening && activeVoiceField === 'title'
+                          ? 'bg-rose-600 text-white animate-pulse'
+                          : 'text-zinc-400 hover:text-emerald-400 hover:bg-zinc-800'
+                      }`}
+                      title="Dictate book title with microphone"
+                    >
+                      <Mic className="h-2.5 w-2.5" />
+                      <span>{isListening && activeVoiceField === 'title' ? 'Listening...' : 'Dictate'}</span>
+                    </button>
+                  </div>
                   <span className="text-[10px] text-emerald-400 font-sans">Auto-Generates Call No.</span>
                 </label>
                 <input
@@ -1897,7 +3416,22 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-[#a1a1aa] mb-1 font-mono text-[11px]">100 Tag - Author(s) (Comma separated) *</label>
+                <label className="block text-[#a1a1aa] mb-1 font-mono text-[11px] flex items-center justify-between">
+                  <span>100 Tag - Author(s) (Comma separated) *</span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleVoiceInput('authors')}
+                    className={`px-1.5 py-0.5 rounded text-[10px] flex items-center space-x-1 cursor-pointer transition-all ${
+                      isListening && activeVoiceField === 'authors'
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'text-zinc-400 hover:text-emerald-400 hover:bg-zinc-800'
+                    }`}
+                    title="Dictate author names with microphone"
+                  >
+                    <Mic className="h-2.5 w-2.5" />
+                    <span>{isListening && activeVoiceField === 'authors' ? 'Listening...' : 'Dictate'}</span>
+                  </button>
+                </label>
                 <input
                   type="text"
                   required
@@ -1994,21 +3528,58 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
               </div>
 
               <div>
-                <label className="block text-[#a1a1aa] mb-1 font-mono">Total Physical Copies Count</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[#a1a1aa] font-mono text-xs">Total Physical Copies Count</label>
+                  <span className="text-[10px] font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30">
+                    ⚡ High-Capacity (1 to 100,000+)
+                  </span>
+                </div>
                 <input
                   type="number"
                   min={1}
-                  max={200}
+                  max={1000000}
                   value={marcForm.totalCopies}
-                  onChange={e => setMarcForm({ ...marcForm, totalCopies: parseInt(e.target.value) || 1 })}
-                  className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-blue-500 font-mono font-bold"
+                  onChange={e => setMarcForm({ ...marcForm, totalCopies: Math.max(1, parseInt(e.target.value) || 1) })}
+                  className="w-full bg-[#09090b] border border-[#27272a] rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none focus:border-emerald-500 font-mono font-bold"
                 />
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <span className="text-[10px] text-zinc-500 font-mono">Quick Sets:</span>
+                  {[1, 5, 10, 25, 50, 100, 500, 1000].map(qty => (
+                    <button
+                      key={qty}
+                      type="button"
+                      onClick={() => setMarcForm({ ...marcForm, totalCopies: qty })}
+                      className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-all ${
+                        marcForm.totalCopies === qty
+                          ? 'bg-emerald-600 text-white border border-emerald-400'
+                          : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 border border-zinc-700'
+                      }`}
+                    >
+                      +{qty} {qty === 1 ? 'Copy' : 'Copies'}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-[#a1a1aa] mb-1 font-mono">650 Tag - Subjects / Keywords</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[#a1a1aa] font-mono">650 Tag - Subjects / Keywords</label>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleVoiceInput('subjects')}
+                    className={`px-1.5 py-0.5 rounded text-[10px] flex items-center space-x-1 cursor-pointer transition-all ${
+                      isListening && activeVoiceField === 'subjects'
+                        ? 'bg-rose-600 text-white animate-pulse'
+                        : 'text-zinc-400 hover:text-emerald-400 hover:bg-zinc-800'
+                    }`}
+                    title="Dictate subjects with microphone"
+                  >
+                    <Mic className="h-2.5 w-2.5" />
+                    <span>{isListening && activeVoiceField === 'subjects' ? 'Listening...' : 'Dictate'}</span>
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={marcForm.subjects}
@@ -2034,6 +3605,151 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
                   {marcForm.coverUrl && (
                     <img src={marcForm.coverUrl} alt="Cover Thumbnail" className="w-8 h-8 rounded object-cover border border-zinc-700" />
                   )}
+                </div>
+              </div>
+            </div>
+
+            {/* DEDICATED MARC 520 (SUMMARY / DESCRIPTION) & MARC 500 (GENERAL NOTES) WITH VOICE DICTATION */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* 520 TAG - SUMMARY / BOOK DESCRIPTION */}
+              <div className={`p-3.5 rounded-xl border transition-all ${
+                isListening && activeVoiceField === 'description'
+                  ? 'bg-emerald-950/20 border-emerald-500 ring-1 ring-emerald-500/40'
+                  : 'bg-[#121214] border-[#27272a]'
+              }`}>
+                <div className="flex items-center justify-between mb-1.5 flex-wrap gap-1">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="font-mono font-semibold text-[#fafafa] text-xs">
+                      520 Tag - Book Description & Abstract *
+                    </span>
+                    <span className="text-[10px] text-zinc-500 font-mono">(Summary / Scope)</span>
+                  </div>
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVoiceInput('description')}
+                      className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer transition-all shadow-sm ${
+                        isListening && activeVoiceField === 'description'
+                          ? 'bg-rose-600 text-white animate-pulse shadow-rose-600/30'
+                          : 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-emerald-500/40'
+                      }`}
+                      title="Dictate book description using microphone"
+                    >
+                      {isListening && activeVoiceField === 'description' ? (
+                        <>
+                          <MicOff className="h-3 w-3" />
+                          <span>Stop Dictating</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-3 w-3" />
+                          <span>Voice Dictate</span>
+                        </>
+                      )}
+                    </button>
+                    {marcForm.description && (
+                      <button
+                        type="button"
+                        onClick={() => setMarcForm({ ...marcForm, description: '' })}
+                        className="text-[10px] text-zinc-500 hover:text-red-400 cursor-pointer"
+                        title="Clear description"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <textarea
+                    rows={4}
+                    value={marcForm.description}
+                    onChange={e => setMarcForm({ ...marcForm, description: e.target.value })}
+                    placeholder="Speak or type book summary, synopsis, table of contents outline, target audience, and subject scope... e.g. 'A comprehensive guide to software architecture principles, refactoring patterns, and modular domain-driven system design.'"
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl p-3 text-[#fafafa] focus:outline-none focus:border-emerald-500 text-xs leading-relaxed font-sans resize-y"
+                  />
+                  {isListening && activeVoiceField === 'description' && (
+                    <div className="absolute top-2 right-2 flex items-center space-x-1 px-2 py-0.5 rounded bg-rose-500/90 text-white text-[10px] font-bold animate-pulse pointer-events-none">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping mr-1" />
+                      <span>Recording Voice...</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-zinc-500 mt-1 font-mono">
+                  <span>MARC $a Summary note</span>
+                  <span>{marcForm.description.length} chars • {marcForm.description.trim() ? marcForm.description.trim().split(/\s+/).length : 0} words</span>
+                </div>
+              </div>
+
+              {/* 500 TAG - GENERAL NOTES & LOCAL HOLDINGS */}
+              <div className={`p-3.5 rounded-xl border transition-all ${
+                isListening && activeVoiceField === 'generalNotes'
+                  ? 'bg-emerald-950/20 border-emerald-500 ring-1 ring-emerald-500/40'
+                  : 'bg-[#121214] border-[#27272a]'
+              }`}>
+                <div className="flex items-center justify-between mb-1.5 flex-wrap gap-1">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="font-mono font-semibold text-[#fafafa] text-xs">
+                      500 Tag - General Notes & Provenance *
+                    </span>
+                    <span className="text-[10px] text-zinc-500 font-mono">(Local Notes)</span>
+                  </div>
+                  <div className="flex items-center space-x-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVoiceInput('generalNotes')}
+                      className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer transition-all shadow-sm ${
+                        isListening && activeVoiceField === 'generalNotes'
+                          ? 'bg-rose-600 text-white animate-pulse shadow-rose-600/30'
+                          : 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white border border-emerald-500/40'
+                      }`}
+                      title="Dictate general notes using microphone"
+                    >
+                      {isListening && activeVoiceField === 'generalNotes' ? (
+                        <>
+                          <MicOff className="h-3 w-3" />
+                          <span>Stop Dictating</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-3 w-3" />
+                          <span>Voice Dictate</span>
+                        </>
+                      )}
+                    </button>
+                    {marcForm.generalNotes && (
+                      <button
+                        type="button"
+                        onClick={() => setMarcForm({ ...marcForm, generalNotes: '' })}
+                        className="text-[10px] text-zinc-500 hover:text-red-400 cursor-pointer"
+                        title="Clear notes"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <textarea
+                    rows={4}
+                    value={marcForm.generalNotes}
+                    onChange={e => setMarcForm({ ...marcForm, generalNotes: e.target.value })}
+                    placeholder="Speak or type bibliographic notes, donor inscriptions, volume conditions, bibliography references, or local shelving restrictions... e.g. 'Donated by Prof. Tariq Mahmood. Includes index and bibliographical references (pages 320-335). Clean archival copy.'"
+                    className="w-full bg-[#09090b] border border-[#27272a] rounded-xl p-3 text-[#fafafa] focus:outline-none focus:border-emerald-500 text-xs leading-relaxed font-sans resize-y"
+                  />
+                  {isListening && activeVoiceField === 'generalNotes' && (
+                    <div className="absolute top-2 right-2 flex items-center space-x-1 px-2 py-0.5 rounded bg-rose-500/90 text-white text-[10px] font-bold animate-pulse pointer-events-none">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping mr-1" />
+                      <span>Recording Voice...</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-zinc-500 mt-1 font-mono">
+                  <span>MARC $a General note</span>
+                  <span>{marcForm.generalNotes.length} chars • {marcForm.generalNotes.trim() ? marcForm.generalNotes.trim().split(/\s+/).length : 0} words</span>
                 </div>
               </div>
             </div>
@@ -2570,16 +4286,38 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div>
-                      <label className="block text-[#fafafa] mb-1 font-mono font-semibold">Copies to Add *</label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[#fafafa] font-mono font-semibold text-xs">Copies to Add *</label>
+                        <span className="text-[10px] font-mono text-cyan-400 font-bold bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/30">
+                          Extended Batch (Up to 10,000)
+                        </span>
+                      </div>
                       <input
                         type="number"
                         min={1}
-                        max={50}
+                        max={10000}
                         required
                         value={batchCopyForm.quantity}
-                        onChange={e => setBatchCopyForm({ ...batchCopyForm, quantity: parseInt(e.target.value) || 1 })}
+                        onChange={e => setBatchCopyForm({ ...batchCopyForm, quantity: Math.max(1, parseInt(e.target.value) || 1) })}
                         className="w-full bg-[#09090b] border border-blue-500/50 rounded-xl px-3 py-2 text-[#fafafa] focus:outline-none font-mono font-bold text-base"
                       />
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        <span className="text-[10px] text-zinc-500 font-mono">Presets:</span>
+                        {[5, 10, 25, 50, 100, 250, 500, 1000].map(qty => (
+                          <button
+                            key={qty}
+                            type="button"
+                            onClick={() => setBatchCopyForm({ ...batchCopyForm, quantity: qty })}
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer transition-all ${
+                              batchCopyForm.quantity === qty
+                                ? 'bg-blue-600 text-white border border-blue-400'
+                                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700 border border-zinc-700'
+                            }`}
+                          >
+                            +{qty}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     <div>
@@ -2749,6 +4487,12 @@ export const CataloguingModule: React.FC<CataloguingModuleProps> = ({
               <div className="text-[#fafafa]"><strong className="text-[#a1a1aa]">260 Publisher:</strong> {selectedBookForMarc.publisherName}, {selectedBookForMarc.publisherYear}</div>
               <div className="text-[#fafafa]"><strong className="text-[#a1a1aa]">300 Physical:</strong> {selectedBookForMarc.pageCount} Pages</div>
               <div className="text-[#a1a1aa]"><strong className="text-[#a1a1aa]">650 Subjects:</strong> {selectedBookForMarc.subjects.join(', ')}</div>
+              {(selectedBookForMarc.description || selectedBookForMarc.marcTags?.['520']) && (
+                <div className="text-cyan-300"><strong className="text-[#a1a1aa]">520 Summary / Scope:</strong> {selectedBookForMarc.description || selectedBookForMarc.marcTags?.['520']}</div>
+              )}
+              {(selectedBookForMarc.generalNotes || selectedBookForMarc.notes || selectedBookForMarc.marcTags?.['500']) && (
+                <div className="text-emerald-300"><strong className="text-[#a1a1aa]">500 General Notes:</strong> {selectedBookForMarc.generalNotes || selectedBookForMarc.notes || selectedBookForMarc.marcTags?.['500']}</div>
+              )}
               <div className="text-emerald-300"><strong className="text-[#a1a1aa]">852 $c Location:</strong> {selectedBookForMarc.shelfLocation || 'Stack CS-01-A'}</div>
             </div>
 

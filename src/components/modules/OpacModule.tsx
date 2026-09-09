@@ -144,7 +144,7 @@ export const OpacModule: React.FC<OpacModuleProps> = ({
         <div className="space-y-2 max-w-2xl">
           <div className="flex items-center space-x-2 text-blue-400 text-xs font-semibold uppercase tracking-wider">
             <Search className="h-4 w-4" />
-            <span>Online Public Access Catalog (OPAC v4.0)</span>
+            <span>Online Public Access Catalog (OPAC V4.1)</span>
           </div>
           <h1 className="text-2xl font-bold font-serif text-[#fafafa]">
             Campus Holdings & Discovery Repository

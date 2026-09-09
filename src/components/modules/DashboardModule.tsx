@@ -394,7 +394,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center space-x-1.5 px-3 py-0.5 rounded-full bg-white/20 border border-white/30 text-white text-[11px] font-mono font-bold tracking-wide backdrop-blur-sm">
                 <span className="text-sm">🇵🇰</span>
-                <span>PLiMS v4.0 • Academic Library Network</span>
+                <span>PLiMS V4.1 • Academic Library Network</span>
               </span>
 
               <span className="inline-flex items-center space-x-1 px-3 py-0.5 rounded-full bg-emerald-900/50 border border-emerald-400/30 text-emerald-200 text-[11px] font-mono">
@@ -572,11 +572,11 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-bold text-sm text-white">System Security & Access Credentials</h3>
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-                Current User: {currentUser?.memberCode || 'LIB-101'} ({currentUser?.name})
+                Current User: {currentUser?.memberCode || currentUser?.email || 'Active Member'} ({currentUser?.name})
               </span>
             </div>
             <p className="text-xs text-emerald-100/90 leading-relaxed max-w-3xl">
-              Initial system credentials are automatically provided in the fields. You can replace and update your secure password anytime from the Dashboard and it remain same and secure.
+              Your PLiMS session is authenticated and secured. You can manage your profile, security credentials, and access settings anytime.
             </p>
           </div>
         </div>

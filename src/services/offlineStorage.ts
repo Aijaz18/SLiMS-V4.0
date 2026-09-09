@@ -81,36 +81,22 @@ export function setSimulatedOfflineMode(val: boolean): void {
 
 // --- Service Worker Registration & Cache Management ---
 export function registerLibraryServiceWorker(): void {
-  if (typeof window !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-    // In dev / iframe mode, unregister old service workers to avoid stale cache locks
-    if (window.location.hostname === 'localhost' || window.location.hostname.includes('run.app')) {
-      navigator.serviceWorker.getRegistrations().then((registrations) => {
-        for (const registration of registrations) {
-          registration.unregister().catch(() => {});
+  if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    // Unregister any stale legacy service workers and clear caches
+    navigator.serviceWorker.getRegistrations().then((registrations) => {
+      for (const registration of registrations) {
+        registration.unregister().catch(() => {});
+      }
+    }).catch(() => {});
+
+    if ('caches' in window) {
+      caches.keys().then((keys) => {
+        for (const key of keys) {
+          if (key.includes('pslims') || key.includes('v3.0') || key.includes('v4.0') || key.includes('v4.1') || key.includes('V4.1')) {
+            caches.delete(key).catch(() => {});
+          }
         }
       }).catch(() => {});
-      return;
-    }
-
-    const register = () => {
-      try {
-        navigator.serviceWorker
-          .register('/sw.js')
-          .then((reg) => {
-            console.log('[PSLiMS SW] Service Worker registered successfully with scope:', reg.scope);
-          })
-          .catch((err) => {
-            console.warn('[PSLiMS SW] Service Worker registration skipped:', err);
-          });
-      } catch (err) {
-        console.warn('[PSLiMS SW] Service Worker register error:', err);
-      }
-    };
-
-    if (document.readyState === 'complete') {
-      register();
-    } else {
-      window.addEventListener('load', register, { once: true });
     }
   }
 }

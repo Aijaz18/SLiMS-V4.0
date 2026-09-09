@@ -107,7 +107,7 @@ class CataloguingController extends Controller
 }`;
 
   const mysqlSchemaDdl = `-- ========================================================
--- PLiMS v4.0 OSS AI Edition - Enterprise MySQL 8.0 DDL Schema
+-- PLiMS V4.1 OSS AI Edition - Enterprise MySQL 8.0 DDL Schema
 -- Standard: MARC21, RDA, DDC 23rd Edition, Z39.50, OAI-PMH
 -- ========================================================
 
@@ -239,7 +239,7 @@ CREATE TABLE IF NOT EXISTS \`digital_assets\` (
       title: '1. Getting Started & User Authentication',
       category: 'General',
       content:
-        'PLiMS v4.0 supports multi-branch, role-based login. Enter your member credentials or select a role persona from the persona bar (e.g. Head Librarian, Chief Cataloger, Faculty, Student) to switch access levels. The system persists offline states automatically in localStorage.'
+        'PLiMS V4.1 supports multi-branch, role-based login. Enter your member credentials or select a role persona from the persona bar (e.g. Head Librarian, Chief Cataloger, Faculty, Student) to switch access levels. The system persists offline states automatically in localStorage.'
     },
     {
       id: 'cataloguing-guide',
@@ -298,7 +298,7 @@ CREATE TABLE IF NOT EXISTS \`digital_assets\` (
               <Sparkles className="h-4 w-4" />
               <span>Enterprise System Documentation & Specs</span>
             </div>
-            <h1 className="text-2xl font-bold font-serif">PLiMS v4.0 Architecture, Specs & User Manual</h1>
+            <h1 className="text-2xl font-bold font-serif">PLiMS V4.1 Architecture, Specs & User Manual</h1>
             <p className="text-xs text-slate-300 mt-1 max-w-3xl">
               Complete technical specification, ER diagram, database schema (DDL), Laravel 12 API controllers, React component hierarchy, deployment scripts, and operational user handbook.
             </p>
@@ -401,7 +401,7 @@ CREATE TABLE IF NOT EXISTS \`digital_assets\` (
                 <span>Enterprise Architecture Blueprint</span>
               </h2>
               <p className="text-xs text-[#a1a1aa] leading-relaxed">
-                PLiMS v4.0 OSS AI Edition combines standard international cataloging protocol compliance (MARC21, RDA, DDC 23rd Edition, Z39.50, OAI-PMH) with edge offline-first service workers and serverless Gemini AI copilot intelligence.
+                PLiMS V4.1 OSS AI Edition combines standard international cataloging protocol compliance (MARC21, RDA, DDC 23rd Edition, Z39.50, OAI-PMH) with edge offline-first service workers and serverless Gemini AI copilot intelligence.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div className="p-4 rounded-xl bg-[#18181b] border border-[#27272a]">

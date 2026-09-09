@@ -24,7 +24,7 @@ import {
   Bell
 } from 'lucide-react';
 
-import pslimsLogo from '../assets/images/plims_logo_1784989828181.jpg';
+import pslimsLogo from '../assets/images/plims_emblem_logo_1788759356534.jpg';
 import { AppLanguage, getTranslation } from '../utils/i18n';
 
 export type ModuleTab =
@@ -80,11 +80,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <img
             src={pslimsLogo}
             alt="PLiMS Logo"
-            className="w-9 h-9 rounded-xl object-cover border border-emerald-500/40 shadow-md shadow-emerald-500/20 shrink-0"
+            className="w-10 h-10 rounded-full object-cover border border-emerald-500/50 shadow-md shadow-emerald-500/20 shrink-0"
           />
           {!isCollapsed && (
             <div className="truncate">
-              <div className="font-serif font-bold text-sm text-[#fafafa] tracking-tight truncate">PLiMS v4.0</div>
+              <div className="font-serif font-bold text-sm text-[#fafafa] tracking-tight truncate">PLiMS V4.1</div>
               <div className="text-[10px] text-emerald-400 font-mono truncate">OSS AI Edition</div>
             </div>
           )}
@@ -101,6 +101,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Nav Items */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1 scrollbar-thin">
+        {/* Section: Core Navigation */}
+        {!isCollapsed && <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-3 pt-2 pb-0.5">Core Modules</div>}
+
+        {/* Main Dashboard - Available to all authenticated users */}
+        <button
+          onClick={() => onSelectTab('DASHBOARD')}
+          title={t('dashboard')}
+          className={`w-full flex items-center space-x-3 rtl:space-x-reverse px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            selected === 'DASHBOARD'
+              ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+              : 'text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa]'
+          }`}
+        >
+          <LayoutDashboard className="h-4 w-4 shrink-0 text-emerald-400" />
+          {!isCollapsed && <span className="truncate">{t('dashboard')}</span>}
+        </button>
+
         {isPatron && (
           <button
             onClick={() => onSelectTab('MY_LIBRARY')}
@@ -115,9 +132,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isCollapsed && <span className="truncate">{t('my_library')}</span>}
           </button>
         )}
-
-        {/* Section: Discovery & Core */}
-        {!isCollapsed && <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-3 pt-2 pb-0.5">Core Modules</div>}
 
         <button
           onClick={() => onSelectTab('OPAC')}
@@ -134,19 +148,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {!isPatron && (
           <>
-            <button
-              onClick={() => onSelectTab('DASHBOARD')}
-              title={t('dashboard')}
-              className={`w-full flex items-center space-x-3 rtl:space-x-reverse px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                selected === 'DASHBOARD'
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                  : 'text-[#a1a1aa] hover:bg-[#18181b] hover:text-[#fafafa]'
-              }`}
-            >
-              <LayoutDashboard className="h-4 w-4 shrink-0" />
-              {!isCollapsed && <span className="truncate">{t('dashboard')}</span>}
-            </button>
-
             <button
               onClick={() => onSelectTab('CIRCULATION')}
               title={t('circulation')}

@@ -132,7 +132,7 @@ export const ReportsModule: React.FC<ReportsModuleProps> = ({
       u.role,
       u.status,
       u.finePending || 0,
-      u.maxBorrowLimit || 5
+      (u.maxBorrowLimit || 5) >= 9999 ? 'Unlimited' : (u.maxBorrowLimit || 5)
     ]);
 
     downloadCsv('PLiMS_Patrons_And_Fines_Report', headers, rows);

@@ -99,10 +99,10 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
       return;
     }
 
-    const expectedCurrent = currentUser.password || (currentUser.role === 'SUPER_ADMIN' ? 'admin123' : 'lib123');
+    const expectedCurrent = currentUser.password || '';
 
-    if (currentPasswordInput !== expectedCurrent) {
-      setPasswordError('Current password does not match records. (Default demo password is lib123 or admin123).');
+    if (currentUser.password && currentPasswordInput !== expectedCurrent) {
+      setPasswordError('Current password does not match account records.');
       return;
     }
 
@@ -271,8 +271,8 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
           <form onSubmit={handlePasswordSubmit} className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-zinc-300 flex items-center justify-between">
-                <span>Current / Demo Password *</span>
-                <span className="text-[10px] text-zinc-500 font-mono">Default: lib123 / admin123</span>
+                <span>Current Account Password *</span>
+                <span className="text-[10px] text-zinc-500 font-mono">Verify identity</span>
               </label>
               <div className="relative">
                 <input
@@ -847,7 +847,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
             <h3 className="text-sm font-bold text-[#fafafa]">XAMPP Localhost & Desktop Portable Setup Exporter</h3>
           </div>
           <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-bold">
-            PLiMS v4.0 Offline Mode
+            PLiMS V4.1 Offline Mode
           </span>
         </div>
 
@@ -859,7 +859,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({
           <button
             type="button"
             onClick={() => {
-              const sqlSchema = `-- PLiMS v4.0 (Pakistan Library Management System) MySQL Database Schema
+              const sqlSchema = `-- PLiMS V4.1 (Pakistan Library Management System) MySQL Database Schema
 -- Compatible with XAMPP MySQL / MariaDB / PostgreSQL
 
 CREATE DATABASE IF NOT EXISTS \`plims_db\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -956,7 +956,7 @@ ON DUPLICATE KEY UPDATE \`name\`=\`name\`;
             type="button"
             onClick={() => {
               const configPhp = `<?php
-// PLiMS v4.0 XAMPP Database Connection File (config.php)
+// PLiMS V4.1 XAMPP Database Connection File (config.php)
 $host = "localhost";
 $user = "root";
 $password = "";

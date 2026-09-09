@@ -82,6 +82,10 @@ export interface UserProfile {
   staffPowers?: StaffPower[];
   assignedBranch?: string;
   password?: string;
+  authProvider?: 'LOCAL' | 'GOOGLE';
+  googleSub?: string;
+  googleEmailVerified?: boolean;
+  googleAccountLinkedAt?: string;
 }
 
 export interface BookRecord {
@@ -105,6 +109,9 @@ export interface BookRecord {
   accessionNumber?: string;
   copyNumber?: string;
   copyNo?: string;
+  description?: string;
+  generalNotes?: string;
+  notes?: string;
   marcTags?: Record<string, string>;
 }
 

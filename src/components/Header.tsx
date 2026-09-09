@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Search, LogOut, Building2, Palette, Globe, Bell, ChevronRight, Sparkles, CheckCircle2, AlertTriangle, Info, BookOpen, Sliders, Scale, User } from 'lucide-react';
 import { UserProfile, AppTheme, SystemSettings } from '../types/alims';
-import pslimsLogo from '../assets/images/plims_logo_1784989828181.jpg';
+import pslimsLogo from '../assets/images/plims_emblem_logo_1788759356534.jpg';
 import { AppLanguage, LANGUAGES, getTranslation } from '../utils/i18n';
 import {
   MainPageBgConfig,
@@ -84,7 +84,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* System Badge */}
         <div className="hidden xl:flex items-center space-x-2 rtl:space-x-reverse px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono">
           <img src={pslimsLogo} alt="PLiMS Logo" className="w-5 h-5 rounded-full object-cover border border-emerald-500/40" />
-          <span>v4.0 OSS AI Edition</span>
+          <span>V4.1 OSS AI Edition</span>
         </div>
 
         {/* Branch Selector & Add Branch Button */}

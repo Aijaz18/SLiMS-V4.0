@@ -251,7 +251,7 @@ export const downloadMultiTitlePdfSheet = (
     doc.setFontSize(7);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `PLiMS v4.0 ISO 28560 / Code 128 Compliant | Generated on ${new Date().toLocaleDateString()}`,
+      `PLiMS V4.1 ISO 28560 / Code 128 Compliant | Generated on ${new Date().toLocaleDateString()}`,
       105,
       290,
       { align: 'center' }
@@ -300,7 +300,7 @@ export const printBarcodeStickerSheets = (
         <div class="labels-grid">
           ${labelsHtml}
         </div>
-        <div class="sheet-footer">PLiMS v4.0 ISO 28560 Compliant • Printed on ${new Date().toLocaleString()}</div>
+        <div class="sheet-footer">PLiMS V4.1 ISO 28560 Compliant • Printed on ${new Date().toLocaleString()}</div>
       </div>
     `;
   }
@@ -310,7 +310,7 @@ export const printBarcodeStickerSheets = (
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>PLiMS v4.0 Barcode Sticker Sheet</title>
+  <title>PLiMS V4.1 Barcode Sticker Sheet</title>
   <style>
     @page {
       size: A4 portrait;

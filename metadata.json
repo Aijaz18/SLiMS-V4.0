@@ -1,6 +1,6 @@
 {
   "name": "PLiMS - Pakistan Library Management System",
-  "description": "Enterprise-grade Pakistan Library Management System (PLiMS v3.0) with AI MARC21/RDA cataloguing, circulation desk, multi-branch control, OPAC, and barcode generator.",
+  "description": "Enterprise-grade Pakistan Library Management System (PLiMS) with AI MARC21/RDA cataloguing, circulation desk, multi-branch control, OPAC, and secure authentication.",
   "requestFramePermissions": [
     "microphone",
     "camera"
